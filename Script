@@ -363,8 +363,10 @@ if not S.alive then return end
 -- Window, header, safe-area layout and navigation shell
 UI.window = frame(UI.root, "Window")
 UI.window.Visible = false
+UI.menuCanvas = frame(UI.window,"Menu canvas")
+UI.menuZoom = make("UIScale",{Scale=1},UI.menuCanvas)
 UI.group = make("CanvasGroup", {Size = size(1,0,1,0), Position = size(.5,0,.5,0),
-    AnchorPoint = Vector2.new(.5,.5), BackgroundTransparency = 1}, UI.window)
+    AnchorPoint = Vector2.new(.5,.5), BackgroundTransparency = 1}, UI.menuCanvas)
 UI.scale = make("UIScale", {Scale = 1}, UI.group)
 local shell = frame(UI.group, "Shell", "shell", size(1,0,1,-4))
 corner(shell, 11); border(shell)
@@ -456,15 +458,21 @@ end
 function F.positionFloatFly(bounds)
     UI.floatFly.Position = off(8+math.max(0,bounds.X-84)*cfg.flyX,36+math.max(0,bounds.Y-88)*cfg.flyY)
 end
-UI.infoBar = frame(UI.root,"Hub information","side",size(1,-16,0,26),size(.5,0,0,4))
-UI.infoBar.AnchorPoint, UI.infoBar.ZIndex = Vector2.new(.5,0), 4
-make("UISizeConstraint",{MaxSize=Vector2.new(420,26)},UI.infoBar)
+UI.infoBar = frame(UI.root,"Hub information","side",off(0,26),size(1,-8,0,4))
+UI.infoBar.AnchorPoint, UI.infoBar.ZIndex = Vector2.new(1,0), 4
+UI.infoBar.AutomaticSize = Enum.AutomaticSize.X
+make("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,
+    Padding=UDim.new(0,7)},UI.infoBar)
+make("UIPadding",{PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)},UI.infoBar)
 corner(UI.infoBar,7)
 do
-    label(UI.infoBar,"Evian Hub  v1.0",12,"accent",size(.34,-8,1,0),off(8,0),true)
-    local money = label(UI.infoBar,"Money: —",12,"text",size(.33,0,1,0),size(.34,0,0,0))
-    local ferry = label(UI.infoBar,"Ferry: unavailable",12,"muted",size(.33,-6,1,0),size(.67,0,0,0))
-    ferry.TextXAlignment = Enum.TextXAlignment.Right
+    local brand = label(UI.infoBar,"Evian Hub  v1.0",12,"accent",off(0,26),nil,true)
+    local money = label(UI.infoBar,"Money: —",12,"text",off(0,26))
+    local ferry = label(UI.infoBar,"Ferry: unavailable",12,"muted",off(0,26))
+    for order, item in ipairs({brand,money,ferry}) do
+        item.LayoutOrder, item.AutomaticSize = order, Enum.AutomaticSize.X
+    end
+    make("UISizeConstraint",{MaxSize=Vector2.new(100,26)},money)
     local boundMoney
     local function numberValue(parent,key)
         local value = parent and parent:FindFirstChild(key)
@@ -504,6 +512,7 @@ end
 function F.layout()
     local bounds = UI.root.AbsoluteSize
     if bounds.X < 120 or bounds.Y < 150 then return end
+    UI.infoBar.Position = size(1,-8,0,bounds.X < 800 and 48 or 4)
     local maxW, maxH = math.min(bounds.X-16, 1080), maxMenuHeight(bounds)
     local w = math.floor(math.clamp(cfg.width, math.min(440,maxW), maxW))
     local h = math.floor(math.clamp(cfg.height, math.min(300,maxH), maxH))
@@ -511,11 +520,14 @@ function F.layout()
     local y = 8 + (bounds.Y-h-16)*cfg.y
     S.width, S.height, S.x, S.y = w, h, x, y
     UI.window.Size, UI.window.Position = off(w,h), off(x,y)
+    local zoom = math.clamp(math.min(w/defaults.width,h/defaults.height),Input.TouchEnabled and .93 or .85,1)
+    UI.menuZoom.Scale = zoom
+    UI.menuCanvas.Size = off(w/zoom,h/zoom)
     S.narrowScreen = w < 535
     local narrow = S.narrowScreen and not S.mobileExpanded or (not S.narrowScreen and cfg.collapsed)
     S.iconOnly = narrow
     local fullNav = S.mobileExpanded and w < 365
-    local side = narrow and 49 or (fullNav and w-16 or (S.narrowScreen and 132 or 145))
+    local side = narrow and 49 or (fullNav and w/zoom-16 or (S.narrowScreen and 132 or 145))
     local bottom = cfg.status and 48 or 36
     UI.sidebar.Size = size(0,side,1,-66)
     UI.content.Position = off(side+14,56)
@@ -766,8 +778,8 @@ function F.navigate(name, target)
         local list = pages[name].list
         task.defer(function()
             if not S.alive or S.visiblePage ~= name or not target.Parent then return end
-            local offsetY = target.AbsolutePosition.Y - list.AbsolutePosition.Y + list.CanvasPosition.Y
-            local maxY = math.max(0,list.AbsoluteCanvasSize.Y-list.AbsoluteWindowSize.Y)
+            local offsetY = (target.AbsolutePosition.Y - list.AbsolutePosition.Y)/UI.menuZoom.Scale + list.CanvasPosition.Y
+            local maxY = math.max(0,(list.AbsoluteCanvasSize.Y-list.AbsoluteWindowSize.Y)/UI.menuZoom.Scale)
             list.CanvasPosition = Vector2.new(0,math.clamp(offsetY-4,0,maxY))
             local highlight = border(target, "accent")
             task.delay(.65, function() if S.alive then highlight:Destroy() end end)
@@ -839,6 +851,7 @@ function F.toggleFly()
     local movement = features.movement
     if movement.flying then F.stopFly(); F.notify("Flight off."); return end
     local humanoid, root = characterParts()
+    if features.cutHold then F.notify("Finish or cancel the tree cut before flying."); return end
     if movement.failed then F.notify("Movement controls are unavailable until respawn."); return end
     if not humanoid or not root or not root:IsA("BasePart") then
         F.notify("Wait for your character to load.",true,{code = "M01", details = "Step: start flight\nHumanoid: " .. (humanoid and "ready" or "missing") .. " • Root: " .. (root and "ready" or "missing")})
@@ -1833,6 +1846,13 @@ do
             node = node.Parent
         end
     end
+    local function releaseHold(op)
+        if op.wasAnchored ~= nil then
+            features.cutHold = nil
+            if op.root.Parent then op.root.Anchored = op.wasAnchored end
+            op.wasAnchored = nil
+        end
+    end
     local function finish(op, message, code, detail)
         if operation ~= op then return end
         clearHighlight(op)
@@ -1842,6 +1862,7 @@ do
             local ok, err = pcall(function() op.root.CFrame = op.original end)
             if not ok then warn("[Evian Hub] Wood action return:",err) end
         end
+        releaseHold(op)
         operation = nil
         features.treeBusy = false
         panel.Visible = false
@@ -1932,11 +1953,27 @@ do
         end)
         op.logConnection = connection
         op.moved = true
-        op.root.CFrame = section.part.CFrame + Vector3.new(4,2,2)
-        task.wait(.3)
+        if op.wasAnchored == nil then op.wasAnchored = op.root.Anchored end
+        if features.movement.flying then F.stopFly() end
+        features.cutHold = true
+        op.root.Anchored = true
+        local from, travel = op.root.CFrame, 0
+        local duration = math.clamp((position-from.Position).Magnitude/45,.15,1.5)
+        while travel < duration and active(op) and section.part.Parent == model do
+            travel += RunService.Heartbeat:Wait()
+            if not active(op) or section.part.Parent ~= model then break end
+            local goal = section.part.Position + Vector3.new(4,2,2)
+            local t = math.min(1,travel/duration)
+            op.root.CFrame = from:Lerp(from.Rotation + goal,t*t*(3-2*t))
+        end
         local deadline, nextSwing = os.clock()+20, 0
         local found, ambiguous
         while active(op) and os.clock() < deadline do
+            if section.part.Parent == model or section.part:IsDescendantOf(op.logs) then position = section.part.Position end
+            if section.part.Parent == model then
+                local goal = position + Vector3.new(4,2,2)
+                op.root.CFrame = op.root.CFrame.Rotation + goal
+            end
             local match, matches = nil, 0
             for _, candidate in ipairs(candidates) do
                 if candidate:IsA("Model") and candidate.Parent == op.logs then
@@ -1945,7 +1982,7 @@ do
                     if owner and owner:IsA("ObjectValue") and owner.Value == player and class
                         and class:IsA("StringValue") and class.Value == species.Value and sections then
                         for _, piece in ipairs(sections) do
-                            if piece.id == section.id and (piece.part.Position-position).Magnitude <= 30 then
+                            if piece.id == section.id and (candidate == found or (piece.part.Position-position).Magnitude <= 30) then
                                 match, matches = candidate, matches+1; break
                             end
                         end
@@ -1980,6 +2017,22 @@ do
             op.step = "Cutting standing tree"
             local felled, reason = cut(op,initial,sections[1],.3)
             if not felled then return nil,reason end
+            local ids = {}
+            for _,piece in ipairs(sections) do ids[piece.id] = true end
+            local deadline, verified = os.clock()+5, false
+            repeat
+                local loaded = felled.Parent == op.logs and woodSections(felled)
+                if loaded and #loaded == #sections then
+                    verified = true
+                    for _,piece in ipairs(loaded) do
+                        if not ids[piece.id] then verified = false; break end
+                    end
+                    if verified then break end
+                end
+                task.wait(.1)
+            until not active(op) or os.clock() >= deadline
+            if not active(op) then return nil,"cancelled" end
+            if not verified then return nil,"Felled log sections could not be matched to the selected tree." end
             initial = felled
         end
         local queue, output, seen = {initial}, {}, {}
@@ -2000,9 +2053,27 @@ do
                 prompt.Text = op.step .. "…"
                 local branch, reason = cut(op,model,target,0)
                 if not branch then return nil,reason end
-                task.wait(.5)
+                -- Wait for both halves to replicate. Each original ID must occur exactly once.
+                local expected = {}
+                for _,piece in ipairs(pieces) do expected[piece.id] = true end
+                local deadline, remainder = os.clock()+5, nil
+                repeat
+                    local left = model.Parent == op.logs and woodSections(model)
+                    local right = branch.Parent == op.logs and woodSections(branch)
+                    if left and right and #left > 0 and #right > 0 and #left+#right == #pieces then
+                        local used, valid = {}, true
+                        for side,half in ipairs({left,right}) do
+                            for _,piece in ipairs(half) do
+                                if not expected[piece.id] or used[piece.id]
+                                    or (side == 1 and piece.id == target.id) then valid = false end
+                                used[piece.id] = true
+                            end
+                        end
+                        if valid then remainder = left; break end
+                    end
+                    task.wait(.1)
+                until not active(op) or os.clock() >= deadline
                 if not active(op) then return nil,"cancelled" end
-                local remainder = model.Parent and woodSections(model)
                 if not remainder or #remainder >= #pieces then
                     return nil,"A new log appeared, but the selected tree did not update."
                 end
@@ -2012,7 +2083,7 @@ do
                 op.splits = (op.splits or 0)+1
                 seen[model] = nil
                 queue[#queue+1], queue[#queue+2] = model, branch
-                if #queue + #output > 200 then return nil,"Tree has too many sections to process safely." end
+                if #queue + #output > #sections then return nil,"Split exceeded the selected tree’s section count." end
             end
         end
         return output
@@ -2047,70 +2118,38 @@ do
             op.root.CFrame = section.CFrame + Vector3.new(4,2,2)
             if ownership then ownership:FireServer(log); ownership:FireServer(section) end
             task.wait(.5)
+            if not active(op) or log.Parent ~= op.logs or section.Parent ~= log or not inlet:IsDescendantOf(model) then
+                return nil,"The selection changed before feeding."
+            end
             local observed = false
             local originalLength = section.Size.Y
             local waitSeconds = math.clamp(15 + originalLength * .5,20,45)
-            local function changedLog()
-                return section.Parent ~= log or section.Size.Y < originalLength-.05
+            local holder = model:FindFirstChild("Conveyor")
+            local belt = holder and holder:FindFirstChild("Conveyor")
+            if not belt or not belt:IsA("BasePart") or not belt.Anchored then
+                return nil,"Could not verify a stationary input conveyor on this mill."
             end
-            local function turnedFrame(target, primary)
-                local holder = model:FindFirstChild("Conveyor")
-                local belt = holder and holder:FindFirstChild("Conveyor")
-                local direction = inlet.CFrame.LookVector
-                if belt and belt:IsA("BasePart") then
-                    direction = belt.Size.X >= belt.Size.Z and belt.CFrame.RightVector or belt.CFrame.LookVector
-                end
-                local flat = Vector3.new(direction.X,0,direction.Z)
-                if flat.Magnitude < .001 then
-                    local right = inlet.CFrame.RightVector
-                    flat = Vector3.new(right.X,0,right.Z)
-                end
-                if flat.Magnitude < .001 then flat = Vector3.new(0,0,-1) end
-                flat = flat.Unit
-                -- If the original orientation already uses that direction,
-                -- try the other horizontal direction on the retry.
-                if math.abs(primary.UpVector:Dot(flat)) > .98 then
-                    flat = Vector3.new(-flat.Z,0,flat.X)
-                end
-                local vertical = Vector3.new(0,1,0)
-                return CFrame.fromMatrix(target,vertical,flat,vertical:Cross(flat))
+            local up = belt.CFrame.UpVector
+            local velocity = belt.AssemblyLinearVelocity
+            local along = velocity - up*velocity:Dot(up)
+            if along.Magnitude < .01 or up.Y < .9 then
+                return nil,"The selected belt has no readable forward surface motion."
             end
-            for attempt = 1,2 do
-                if attempt == 2 then prompt.Text = "Turning log " .. i .. "/" .. #logs .. "…" end
-                for _ = 1,attempt == 1 and 8 or 4 do
-                    if not active(op) or not model.Parent or not inlet.Parent then break end
-                    if outputSeen() then observed = true; break end
-                    if not log.Parent or changedLog() then break end
-                    started = true
-                    drag:FireServer(log)
-                    local target = inlet.Name == "Particles" and inlet.Position or inlet.Position + Vector3.new(0,1,0)
-                    local targetFrame = inlet.CFrame
-                    if inlet.Name ~= "Particles" then
-                        targetFrame = targetFrame * (inlet.Size.X >= inlet.Size.Z
-                            and CFrame.Angles(0,0,-math.pi/2) or CFrame.Angles(math.pi/2,0,0))
-                    end
-                    targetFrame = targetFrame + (target-inlet.Position)
-                    local upright = math.abs(targetFrame.UpVector.Y) > .7
-                    if upright then targetFrame = turnedFrame(target,targetFrame) end
-                    if attempt == 2 then targetFrame = turnedFrame(target,targetFrame) end
-                    op.input = inlet.Name .. " • " .. coordinates(target)
-                        .. (attempt == 2 and " • turned" or (upright and " • horizontal" or ""))
-                    log:PivotTo(targetFrame * section.CFrame:Inverse() * log:GetPivot())
-                    op.root.CFrame = inlet.CFrame + Vector3.new(4,2,2)
-                    task.wait(.25)
-                end
-                if observed or not active(op) or not model.Parent or not inlet.Parent
-                    or not log.Parent or changedLog() or attempt == 2 then break end
-                -- Give the mill time to start before trying a different angle.
-                local retryAt = os.clock()+5
-                while active(op) and model.Parent and inlet.Parent and log.Parent and not changedLog()
-                    and os.clock() < retryAt do
-                    if outputSeen() then observed = true; break end
-                    task.wait(.1)
-                end
-                if observed or not active(op) or not model.Parent or not inlet.Parent
-                    or not log.Parent or changedLog() then break end
-            end
+            along = along.Unit
+            -- Distance from belt centre to its upstream edge along the actual travel line.
+            local halfRun = .5*math.min(belt.Size.X/math.max(.0001,math.abs(along:Dot(belt.CFrame.RightVector))),
+                belt.Size.Z/math.max(.0001,math.abs(along:Dot(belt.CFrame.LookVector))))
+            local overlap = math.min(originalLength/2,halfRun)
+            local target = belt.Position + up*((belt.Size.Y+section.Size.X)/2+.05)
+                - along*(halfRun + originalLength/2 - overlap)
+            local targetFrame = CFrame.fromMatrix(target,up,along,up:Cross(along))
+            if not active(op) or not belt:IsDescendantOf(model) or section.Parent ~= log
+                or log.Parent ~= op.logs then return nil,"The selected log or conveyor changed." end
+            op.input = "Conveyor • " .. coordinates(target)
+            started = true
+            drag:FireServer(log)
+            log:PivotTo(targetFrame * section.CFrame:Inverse() * log:GetPivot())
+            op.root.CFrame = inlet.CFrame + Vector3.new(4,2,2)
             local deadline = os.clock()+waitSeconds
             while active(op) and os.clock() < deadline do
                 if not observed and outputSeen() then observed = true end
@@ -2138,7 +2177,7 @@ do
         local humanoid, root = characterParts()
         local interaction, logs = ReplicatedStorage:FindFirstChild("Interaction"), workspace:FindFirstChild("LogModels")
         local proxy = remote(interaction,"RemoteProxy")
-        if not humanoid or not root then report("Wait for your character to load.","Humanoid or root missing"); return end
+        if not humanoid or not root or not root:IsA("BasePart") then report("Wait for your character to load.","Humanoid or root missing"); return end
         if not logs or not proxy then report("Tree actions are unavailable.","LogModels or RemoteProxy missing"); return end
         if not player.Character:FindFirstChildOfClass("Tool") then report("Equip an axe first.","No tool equipped"); return end
         local equipped = player.Character:FindFirstChildOfClass("Tool")
@@ -2158,6 +2197,7 @@ do
                 setStage(op,"working","Separating the selected tree…")
                 local pieces; pieces, reason = dismember(op,selected)
                 if not pieces then return nil,reason end
+                releaseHold(op)
                 if mode ~= "mill" then
                     if not op.splits then return "Selected tree already has one wood section." end
                     return "Separated " .. #pieces .. " log(s)."
