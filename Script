@@ -1,3 +1,6 @@
+<!-- coderabbit-ai-generated:v1 -->
+
+```lua
 -- Evian Hub v1.0 | Lumber Tycoon 2
 -- Single client script. Game actions depend on LT2 server behavior.
 local Players = game:GetService("Players")
@@ -36,13 +39,13 @@ local known = {}
 for _, entry in ipairs(categories) do known[entry[1]] = true end
 local defaults = {
     theme = 1, accent = 1, width = 790, height = 485,
-    x = .5, y = .5, fx = 1, fy = .43, collapsed = false, animations = true,
+    x = .5, y = .5, fx = 1, fy = .43, flyX = 1, flyY = .64, collapsed = false, animations = true,
     compact = false, status = true, health = true, speed = true, coords = false,
     selection = true, active = true, shortcut = "F8", category = "Home",
     blueprintESP = false, blueprintRange = 2,
 }
 local ranges = {theme = {1, 2}, accent = {1, 3}, width = {440, 1080}, height = {300, 720},
-    x = {0, 1}, y = {0, 1}, fx = {0, 1}, fy = {0, 1}, blueprintRange = {1, 3}}
+    x = {0, 1}, y = {0, 1}, fx = {0, 1}, fy = {0, 1}, flyX = {0, 1}, flyY = {0, 1}, blueprintRange = {1, 3}}
 local shortcuts = {"F8", "F9", "F10", "Off"}
 local cfg = {}
 local function valid(raw)
@@ -109,6 +112,7 @@ end
 local function cleanup()
     if not S.alive then return end
     S.alive = false
+    if S.moneyChanged then S.moneyChanged:Disconnect(); S.moneyChanged = nil end
     if F.stopBlueprintESP then F.stopBlueprintESP() end
     F.flush()
     if F.cleanupFeatures then
@@ -423,10 +427,87 @@ UI.float.ZIndex = 5
 border(UI.float, "accent")
 logo(UI.float, off(6,6))
 
+UI.floatFly = button(UI.root,"Fly: OFF",off(68,44),nil,nil,"side")
+UI.floatFly.Name, UI.floatFly.ZIndex = "Floating Fly", 5
+border(UI.floatFly,"accent")
+do
+    local gesture
+    UI.floatFly.InputBegan:Connect(function(input)
+        if not F.pointer(input) or S.pointer then return end
+        local start, x, y = input.Position, cfg.flyX, cfg.flyY
+        local dragged = false
+        gesture = input
+        F.capture(input,function(pos)
+            local dx, dy = pos.X-start.X, pos.Y-start.Y
+            if not dragged and math.abs(dx)+math.abs(dy) <= 7 then return end
+            dragged, gesture = true, nil
+            local bounds = UI.root.AbsoluteSize
+            cfg.flyX = math.clamp(x+dx/math.max(1,bounds.X-84),0,1)
+            cfg.flyY = math.clamp(y+dy/math.max(1,bounds.Y-88),0,1)
+            F.positionFloatFly(bounds)
+        end,function()
+            if dragged then F.save() end
+        end)
+    end)
+    F.connect(Input.WindowFocusReleased,function() gesture = nil end)
+    UI.floatFly.Activated:Connect(function(input)
+        if gesture ~= input or not gesture or not S.alive or S.closing then return end
+        gesture = nil
+        F.toggleFly()
+    end)
+end
+function F.positionFloatFly(bounds)
+    UI.floatFly.Position = off(8+math.max(0,bounds.X-84)*cfg.flyX,36+math.max(0,bounds.Y-88)*cfg.flyY)
+end
+UI.infoBar = frame(UI.root,"Hub information","side",size(1,-16,0,26),size(.5,0,0,4))
+UI.infoBar.AnchorPoint, UI.infoBar.ZIndex = Vector2.new(.5,0), 4
+make("UISizeConstraint",{MaxSize=Vector2.new(420,26)},UI.infoBar)
+corner(UI.infoBar,7)
+do
+    label(UI.infoBar,"Evian Hub  v1.0",12,"accent",size(.34,-8,1,0),off(8,0),true)
+    local money = label(UI.infoBar,"Money: —",12,"text",size(.33,0,1,0),size(.34,0,0,0))
+    local ferry = label(UI.infoBar,"Ferry: unavailable",12,"muted",size(.33,-6,1,0),size(.67,0,0,0))
+    ferry.TextXAlignment = Enum.TextXAlignment.Right
+    local boundMoney
+    local function numberValue(parent,key)
+        local value = parent and parent:FindFirstChild(key)
+        return value and (value:IsA("IntValue") or value:IsA("NumberValue")) and value or nil
+    end
+    local function validNumber(n)
+        return type(n) == "number" and n == n and math.abs(n) < math.huge
+    end
+    local function updateMoney()
+        local n = boundMoney and boundMoney.Value
+        if type(n) ~= "number" or not validNumber(n) then money.Text = "Money: —"; return end
+        local digits = string.format("%.0f",math.abs(n)):reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")
+        money.Text = (n < 0 and "-$" or "$") .. digits
+    end
+    function F.sampleInfo()
+        if game.PlaceId ~= 13822889 then return end
+        local value = numberValue(player:FindFirstChild("leaderstats"),"Money")
+        if boundMoney ~= value then
+            if S.moneyChanged then S.moneyChanged:Disconnect(); S.moneyChanged = nil end
+            boundMoney = value
+            if value then S.moneyChanged = value.Changed:Connect(updateMoney) end
+            updateMoney()
+        end
+        -- LT2's replicated seconds, also read by Bark Source.lua at 4929.
+        local timer = numberValue(workspace:FindFirstChild("Ferry"),"TimeToDeparture")
+        local n = timer and timer.Value
+        local text = validNumber(n) and n >= 0 and n < 2^31
+            and string.format("Ferry: %02d:%02d",math.floor(n/60),math.floor(n)%60) or "Ferry: unavailable"
+        if ferry.Text ~= text then ferry.Text = text end
+    end
+end
+
+local function maxMenuHeight(bounds)
+    -- Leave room for the header to travel even on a short landscape screen.
+    return math.min(720,bounds.Y-16-math.min(40,math.floor(bounds.Y*.08)))
+end
 function F.layout()
     local bounds = UI.root.AbsoluteSize
     if bounds.X < 120 or bounds.Y < 150 then return end
-    local maxW, maxH = math.min(bounds.X-16, 1080), math.min(bounds.Y-16, 720)
+    local maxW, maxH = math.min(bounds.X-16, 1080), maxMenuHeight(bounds)
     local w = math.floor(math.clamp(cfg.width, math.min(440,maxW), maxW))
     local h = math.floor(math.clamp(cfg.height, math.min(300,maxH), maxH))
     local x = 8 + (bounds.X-w-16)*cfg.x
@@ -453,6 +534,7 @@ function F.layout()
     version.Visible = w >= 305
     local fx = math.max(0,bounds.X-65)
     local fy = math.max(0,bounds.Y-65)
+    F.positionFloatFly(bounds)
     UI.float.Position = off(8 + fx*cfg.fx, 8 + fy*cfg.fy)
     if F.paintNav and S.lastNarrow ~= narrow then
         S.lastNarrow = narrow
@@ -463,14 +545,17 @@ end
 
 header.InputBegan:Connect(function(input)
     if not F.pointer(input) or not S.x then return end
-    local p, originX, originY = input.Position, S.x, S.y
+    local p = input.Position
     local headerRight = header.AbsolutePosition.X + header.AbsoluteSize.X
     if p.X >= headerRight-98 then return end
     F.capture(input, function(pos)
         local bounds = UI.root.AbsoluteSize
-        cfg.x = math.clamp((originX + pos.X - p.X - 8) / math.max(1,bounds.X-S.width-16),0,1)
-        cfg.y = math.clamp((originY + pos.Y - p.Y - 8) / math.max(1,bounds.Y-S.height-16),0,1)
-        F.layout()
+        local dx, dy = bounds.X-S.width-16, bounds.Y-S.height-16
+        if dx > 0 then cfg.x = math.clamp(cfg.x+(pos.X-p.X)/dx,0,1) end
+        if dy > 0 then cfg.y = math.clamp(cfg.y+(pos.Y-p.Y)/dy,0,1) end
+        p = pos
+        S.x, S.y = 8+dx*cfg.x, 8+dy*cfg.y
+        UI.window.Position = off(S.x,S.y)
     end, F.save)
 end)
 UI.grip.InputBegan:Connect(function(input)
@@ -479,7 +564,7 @@ UI.grip.InputBegan:Connect(function(input)
     F.capture(input, function(pos)
         local bounds = UI.root.AbsoluteSize
         local maxW = math.min(1080,bounds.X-16)
-        local maxH = math.min(720,bounds.Y-16)
+        local maxH = maxMenuHeight(bounds)
         if maxW < 1 or maxH < 1 then return end
         cfg.width = math.floor(math.clamp(w+pos.X-p.X,math.min(440,maxW),maxW))
         cfg.height = math.floor(math.clamp(h+pos.Y-p.Y,math.min(300,maxH),maxH))
@@ -509,6 +594,7 @@ end)
 function F.show(open)
     if not S.alive or open == S.open or S.closing then return end
     S.open = open
+    UI.infoBar.Visible, UI.floatFly.Visible = not open, not open
     S.transition = (S.transition or 0) + 1
     local transition = S.transition
     if open then
@@ -538,6 +624,7 @@ function F.confirmClose()
     end
     F.show(false)
     S.closing = true
+    UI.infoBar.Visible, UI.floatFly.Visible = false,false
     UI.float.Visible = false
     if cfg.animations then task.delay(.18, cleanup) else cleanup() end
 end
@@ -739,18 +826,24 @@ local function saveHumanoid(humanoid)
         saved[humanoid] = {walk = humanoid.WalkSpeed, jump = humanoid.JumpHeight, usePower = humanoid.UseJumpPower}
     end
 end
+function F.refreshFlightControls()
+    local state = features.movement.flying and "ON" or "OFF"
+    UI.floatFly.Text = "Fly: " .. state
+    if UI.flyButton then UI.flyButton.Text = "Flight: " .. state end
+end
 function F.stopFly()
     local movement = features.movement
     movement.flying = false
     if movement.velocity then movement.velocity:Destroy(); movement.velocity = nil end
     if movement.gyro then movement.gyro:Destroy(); movement.gyro = nil end
-    if UI.flyButton then UI.flyButton.Text = "Flight: OFF" end
+    F.refreshFlightControls()
 end
 function F.toggleFly()
     local movement = features.movement
     if movement.flying then F.stopFly(); F.notify("Flight off."); return end
     local humanoid, root = characterParts()
-    if not humanoid or not root then
+    if movement.failed then F.notify("Movement controls are unavailable until respawn."); return end
+    if not humanoid or not root or not root:IsA("BasePart") then
         F.notify("Wait for your character to load.",true,{code = "M01", details = "Step: start flight\nHumanoid: " .. (humanoid and "ready" or "missing") .. " • Root: " .. (root and "ready" or "missing")})
         return
     end
@@ -764,7 +857,7 @@ function F.toggleFly()
         return
     end
     movement.flying = true
-    UI.flyButton.Text = "Flight: ON"
+    F.refreshFlightControls()
     F.notify("Flight on. Use the joystick and camera.")
 end
 local function updateMovement()
@@ -2296,8 +2389,10 @@ function F.telemetry()
     UI.status.Text = table.concat(fields,"   ·   ")
 end
 UI.status.TextWrapped = true
-local elapsed = 0
+local elapsed, infoElapsed = 0, 1
 F.connect(RunService.Heartbeat,function(dt)
+    infoElapsed += dt
+    if infoElapsed >= 1 then infoElapsed %= 1; F.sampleInfo() end
     if not features.movement.failed then
         local ok, err = pcall(updateMovement)
         if not ok then
@@ -2354,3 +2449,4 @@ progress.Text = "Ready"
 fill.Size = size(1,0,1,0)
 task.delay(.55,function() if S.alive then loading:Destroy(); resizeNotifications() end end)
 
+```
