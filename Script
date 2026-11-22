@@ -122,6 +122,7 @@ local function cleanup()
         for _, tween in pairs(slots) do tween:Cancel() end
     end
     if UI.gui then UI.gui:Destroy() end
+    if UI.infoGui then UI.infoGui:Destroy() end
     if env.EvianHubCleanup == cleanup then env.EvianHubCleanup = nil end
 end
 env.EvianHubCleanup = cleanup
@@ -283,6 +284,8 @@ local playerGui = player:WaitForChild("PlayerGui", 15)
 if not playerGui then cleanup(); warn("[Evian Hub] PlayerGui did not load."); return end
 local stale = playerGui:FindFirstChild("EvianHub")
 if stale then stale:Destroy() end
+local staleInfo = playerGui:FindFirstChild("EvianHubInfoBar")
+if staleInfo then staleInfo:Destroy() end
 UI.gui = make("ScreenGui", {Name = "EvianHub", ResetOnSpawn = false, IgnoreGuiInset = false,
     ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50}, playerGui)
 UI.root = frame(UI.gui, "Safe Area")
@@ -458,7 +461,11 @@ end
 function F.positionFloatFly(bounds)
     UI.floatFly.Position = off(8+math.max(0,bounds.X-84)*cfg.flyX,36+math.max(0,bounds.Y-88)*cfg.flyY)
 end
-UI.infoBar = frame(UI.root,"Hub information","side",off(0,26),size(1,-8,0,4))
+-- Keep this bar inside the device safe area but above Roblox's top-bar inset.
+UI.infoGui = make("ScreenGui", {Name = "EvianHubInfoBar", ResetOnSpawn = false,
+    ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 50}, playerGui)
+UI.infoBar = frame(UI.infoGui,"Hub information","side",off(0,26),size(1,-8,0,1))
 UI.infoBar.AnchorPoint, UI.infoBar.ZIndex = Vector2.new(1,0), 4
 UI.infoBar.AutomaticSize = Enum.AutomaticSize.X
 make("UIListLayout",{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,
@@ -1936,33 +1943,43 @@ do
         oldCleanup()
     end
 
-    -- Section IDs belong to a tree, so require a complete handoff from the
-    -- selected model before accepting a new log without a position check.
-    local function matchesCutLineage(model, candidate, logs, target, expected, count, standing, incoming)
-        local remaining
-        if standing then
-            if candidate ~= model and model.Parent and target.part.Parent == model then return false end
-        else
-            if candidate == model or model.Parent ~= logs then return false end
-            remaining = woodSections(model)
-            if not remaining or #remaining == 0 then return false end
+    -- A replacement standing-tree model must carry the whole original section set.
+    local function matchesStandingTree(model, candidate, target, expected, count, incoming)
+        if candidate ~= model and model.Parent and target.part.Parent == model then return false end
+        if #incoming ~= count then return false end
+        for _,piece in ipairs(incoming) do
+            if not expected[piece.id] then return false end
         end
-        if #incoming + (remaining and #remaining or 0) ~= count then return false end
-        local used, hasTarget = {}, false
-        for _, piece in ipairs(incoming) do
-            if not expected[piece.id] or used[piece.id] then return false end
-            used[piece.id] = true
-            if piece.id == target.id then hasTarget = true end
-        end
-        if remaining then
-            for _, piece in ipairs(remaining) do
-                if not expected[piece.id] or used[piece.id] then return false end
-                used[piece.id] = true
-            end
-        end
-        return hasTarget
+        return true
     end
 
+    local function removedJointSections(current, original, target, rootId)
+        if not current or #current == 0 then return end
+        local remaining = {}
+        for _,piece in ipairs(current) do
+            if not original[piece.id] then return end
+            remaining[piece.id] = true
+        end
+        if remaining[target] or not remaining[rootId] then return end
+        local removed = {}
+        for id in pairs(original) do
+            if not remaining[id] then removed[#removed+1] = id end
+        end
+        table.sort(removed)
+        return removed
+    end
+
+    local function approachJoint(op, part)
+        local goal = part.Position + Vector3.new(4,2,2)
+        local delta = goal-op.root.Position
+        if delta.Magnitude > 2 then
+            op.root.CFrame = op.root.CFrame + delta.Unit*math.min(5,delta.Magnitude)
+        end
+        return (goal-op.root.Position).Magnitude <= 2
+    end
+
+    -- The standing cut needs a handoff; Auto Sawmill needs the resulting logs.
+    -- Dismember Tree confirms subsequent joints on the selected model itself.
     -- A new log must be near the targeted section and retain its section ID.
     -- This avoids taking an unrelated log produced by another cut nearby.
     local function cut(op, model, section, height, sourceSections, standing)
@@ -1974,18 +1991,22 @@ do
         local damage, cooldown, interval, reason = axeStats(axe,species.Value)
         if not damage then return nil,"Axe data unavailable: " .. tostring(reason) end
         local position, candidates, seenAt, started = section.part.Position, {}, nil, false
+        local structureOnly = op.mode == "split" and not standing
         local expected, candidateSeen
         if op.mode == "split" and sourceSections then
             expected, candidateSeen = {}, {}
             for _, piece in ipairs(sourceSections) do expected[piece.id] = true end
         end
-        local connection = op.logs.ChildAdded:Connect(function(log)
-            if started and (not candidateSeen or not candidateSeen[log]) then
-                if candidateSeen then candidateSeen[log] = true end
-                candidates[#candidates+1] = log
-            end
-        end)
-        op.logConnection = connection
+        local connection
+        if not structureOnly then
+            connection = op.logs.ChildAdded:Connect(function(log)
+                if started and (not candidateSeen or not candidateSeen[log]) then
+                    if candidateSeen then candidateSeen[log] = true end
+                    candidates[#candidates+1] = log
+                end
+            end)
+            op.logConnection = connection
+        end
         op.moved = true
         if op.wasAnchored == nil then op.wasAnchored = op.root.Anchored end
         if features.movement.flying then F.stopFly() end
@@ -1993,7 +2014,8 @@ do
         op.root.Anchored = true
         local from, travel = op.root.CFrame, 0
         local duration = math.clamp((position-from.Position).Magnitude/45,.15,1.5)
-        while travel < duration and active(op) and section.part.Parent == model do
+        while travel < duration and active(op) and section.part.Parent == model
+            and (op.mode ~= "split" or (op.root.Position-section.part.Position-Vector3.new(4,2,2)).Magnitude > 2) do
             travel += RunService.Heartbeat:Wait()
             if not active(op) or section.part.Parent ~= model then break end
             local goal = section.part.Position + Vector3.new(4,2,2)
@@ -2001,10 +2023,36 @@ do
             op.root.CFrame = from:Lerp(from.Rotation + goal,t*t*(3-2*t))
         end
         local deadline, nextSwing = os.clock()+20, 0
-        local found, ambiguous
+        local found, ambiguous, changedAt, changeKey
         while active(op) and os.clock() < deadline do
+            if structureOnly then
+                if model.Parent ~= op.logs then return nil,"Selected tree is no longer available." end
+                local current = woodSections(model)
+                local livePart
+                for _,piece in ipairs(current or {}) do
+                    if not expected[piece.id] then livePart = nil; break end
+                    if piece.id == section.id then livePart = piece.part end
+                end
+                local removed = started and removedJointSections(current,expected,section.id,sourceSections[1].id)
+                if removed then
+                    local key = table.concat(removed,",")
+                    if key ~= changeKey then changeKey, changedAt = key, os.clock() end
+                    if os.clock()-changedAt >= .5 then return true,removed end
+                else
+                    changeKey, changedAt = nil, nil
+                end
+                if axe.Parent ~= op.character then break end
+                if livePart and event.Parent == model and os.clock() >= nextSwing and approachJoint(op,livePart) then
+                    started = true
+                    op.proxy:FireServer(event,{tool=axe,faceVector=Vector3.new(1,0,0),height=height,
+                        sectionId=section.id,hitPoints=damage,cooldown=cooldown,cuttingClass="Axe"})
+                    nextSwing = os.clock()+interval
+                end
+                task.wait(.1)
+                continue
+            end
             if section.part.Parent == model or section.part:IsDescendantOf(op.logs) then position = section.part.Position end
-            if section.part.Parent == model then
+            if op.mode ~= "split" and section.part.Parent == model then
                 local goal = position + Vector3.new(4,2,2)
                 op.root.CFrame = op.root.CFrame.Rotation + goal
             end
@@ -2016,7 +2064,7 @@ do
                     if owner and owner:IsA("ObjectValue") and owner.Value == player and class
                         and class:IsA("StringValue") and class.Value == species.Value and sections then
                         if expected then
-                            if matchesCutLineage(model,candidate,op.logs,section,expected,#sourceSections,standing,sections) then
+                            if matchesStandingTree(model,candidate,section,expected,#sourceSections,sections) then
                                 match, matches = candidate, matches+1
                             end
                         else
@@ -2035,7 +2083,8 @@ do
                 if os.clock()-seenAt >= .5 then break end
             else found, seenAt = nil, nil end
             if axe.Parent ~= op.character then break end
-            if not found and model.Parent and section.part.Parent == model and event.Parent and os.clock() >= nextSwing then
+            if not found and model.Parent and section.part.Parent == model and event.Parent and os.clock() >= nextSwing
+                and (op.mode ~= "split" or approachJoint(op,section.part)) then
                 started = true
                 op.proxy:FireServer(event,{tool=axe,faceVector=Vector3.new(1,0,0),height=height,
                     sectionId=section.id,hitPoints=damage,cooldown=cooldown,cuttingClass="Axe"})
@@ -2043,13 +2092,91 @@ do
             end
             task.wait(.1)
         end
-        connection:Disconnect(); op.logConnection = nil
+        if connection then connection:Disconnect(); op.logConnection = nil end
         if not active(op) then return nil,"cancelled" end
+        if structureOnly then return nil,"The selected joint did not show a confirmed separation." end
         if ambiguous then return nil,expected and "Several logs matched the cut; selection is ambiguous."
             or "Several nearby logs matched the cut; selection is ambiguous." end
         if not found or not seenAt or os.clock()-seenAt < .5 then return nil,"No matching new log appeared within 20 seconds." end
         return found
     end
+    local function chooseJoint(pieces)
+        local parents, ids = {}, {}
+        for _,piece in ipairs(pieces) do ids[piece.id] = true end
+        for i = 2,#pieces do
+            local piece = pieces[i]
+            local parent = piece.part:FindFirstChild("ParentID")
+            if not parent or not (parent:IsA("IntValue") or parent:IsA("NumberValue"))
+                or not ids[parent.Value] or parent.Value == piece.id then return pieces[2] end
+            parents[parent.Value] = true
+        end
+        for i = 2,#pieces do
+            if not parents[pieces[i].id] then return pieces[i] end
+        end
+        return pieces[2]
+    end
+
+    local function splitSelectedTree(op, initial, limit)
+        local model, detached, pending, tracked, count = initial, {}, {}, {[initial]=true}, 0
+        op.logConnection = op.logs.ChildAdded:Connect(function(log) detached[#detached+1] = log end)
+        while active(op) do
+            if model then
+                local pieces = model.Parent == op.logs and woodSections(model)
+                if not pieces or #pieces == 0 then return nil,"Selected tree sections are unavailable." end
+                if #pieces == 1 then
+                    model = nil
+                else
+                    if count >= limit then return nil,"The selected tree has changed unexpectedly." end
+                    local target, first = chooseJoint(pieces), #detached+1
+                    op.step = "Separating section " .. tostring(target.id)
+                    prompt.Text = op.step .. "…"
+                    local confirmed, removed = cut(op,model,target,0,pieces,false)
+                    if not confirmed then return nil,removed end
+                    count += 1
+                    if #removed > 1 then
+                        pending[#pending+1] = {ids=removed,first=first,expires=os.clock()+5}
+                    end
+                end
+            elseif #pending > 0 then
+                local branch = pending[1]
+                local expected, found, matches = {}, nil, 0
+                for _,id in ipairs(branch.ids) do expected[id] = true end
+                local seen = {}
+                for i = branch.first,#detached do
+                    local candidate = detached[i]
+                    if not seen[candidate] and not tracked[candidate] and candidate.Parent == op.logs
+                        and candidate:IsA("Model") then
+                        seen[candidate] = true
+                        local owner, species = candidate:FindFirstChild("Owner"), candidate:FindFirstChild("TreeClass")
+                        if owner and owner:IsA("ObjectValue") and owner.Value == player
+                            and species and species:IsA("StringValue") and species.Value == op.species then
+                            local pieces = woodSections(candidate)
+                            if pieces and #pieces == #branch.ids then
+                                local same = true
+                                for _,piece in ipairs(pieces) do
+                                    if not expected[piece.id] then same = false; break end
+                                end
+                                if same then found, matches = candidate, matches+1 end
+                            end
+                        end
+                    end
+                end
+                if matches > 1 then return nil,"More than one detached branch matched the selected tree." end
+                if found then
+                    model, tracked[found] = found, true
+                    table.remove(pending,1)
+                elseif os.clock() >= branch.expires then
+                    return nil,"The remaining tree is separated, but a detached branch could not be verified."
+                else
+                    task.wait(.1)
+                end
+            else
+                return count
+            end
+        end
+        return nil,"cancelled"
+    end
+
     local function dismember(op, selection)
         local initial = selection.model
         local sections = initial.Parent and woodSections(initial)
@@ -2076,6 +2203,7 @@ do
             if not verified then return nil,"Felled log sections could not be matched to the selected tree." end
             initial = felled
         end
+        if op.mode == "split" then return splitSelectedTree(op,initial,#sections-1) end
         local queue, output, seen = {initial}, {}, {}
         while #queue > 0 do
             if not active(op) then return nil,"cancelled" end
@@ -2240,8 +2368,8 @@ do
                 if not pieces then return nil,reason end
                 releaseHold(op)
                 if mode ~= "mill" then
-                    if not op.splits then return "Selected tree already has one wood section." end
-                    return "Separated " .. #pieces .. " log(s)."
+                    if pieces == 0 then return "Selected tree already has one wood section." end
+                    return "Separated " .. pieces .. (pieces == 1 and " joint." or " joints.")
                 end
                 op.step = "Selecting sawmill"
                 local sawmill; sawmill, reason = waitSelection(op,"mill","Tap a placed sawmill in the game, then confirm it.")
