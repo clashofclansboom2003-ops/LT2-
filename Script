@@ -39,9 +39,10 @@ local defaults = {
     x = .5, y = .5, fx = 1, fy = .43, collapsed = false, animations = true,
     compact = false, status = true, health = true, speed = true, coords = false,
     selection = true, active = true, shortcut = "F8", category = "Home",
+    blueprintESP = false, blueprintRange = 2,
 }
 local ranges = {theme = {1, 2}, accent = {1, 3}, width = {440, 1080}, height = {300, 720},
-    x = {0, 1}, y = {0, 1}, fx = {0, 1}, fy = {0, 1}}
+    x = {0, 1}, y = {0, 1}, fx = {0, 1}, fy = {0, 1}, blueprintRange = {1, 3}}
 local shortcuts = {"F8", "F9", "F10", "Off"}
 local cfg = {}
 local function valid(raw)
@@ -51,7 +52,7 @@ local function valid(raw)
         if range then
             if type(value) == "number" and value == value and math.abs(value) < math.huge then
                 value = math.clamp(value, range[1], range[2])
-                if key == "theme" or key == "accent" then value = math.floor(value) end
+                if key == "theme" or key == "accent" or key == "blueprintRange" then value = math.floor(value) end
             else value = default end
         elseif key == "category" then value = known[value] and value or default
         elseif key == "shortcut" then
@@ -108,6 +109,7 @@ end
 local function cleanup()
     if not S.alive then return end
     S.alive = false
+    if F.stopBlueprintESP then F.stopBlueprintESP() end
     F.flush()
     if F.cleanupFeatures then
         local ok, err = pcall(F.cleanupFeatures)
@@ -1215,9 +1217,127 @@ UI.followName.TextXAlignment = Enum.TextXAlignment.Center
 button(followCard,"›",off(38,35),size(1,-50,0,70),function() F.changeFollow(1) end).Name = "Next player"
 UI.followButton = button(followCard,"Start following",size(1,-24,0,35),off(12,112),function() F.toggleFollow() end,"selected")
 UI.followStatus = textBlock(followCard,"Your camera is on your character.",154,30)
-for _, name in ipairs({"Building","Automation","Visuals"}) do
+for _, name in ipairs({"Building","Automation"}) do
     heading(name,name)
     card(name,"No features configured","Features for this category will appear when they are specified.",82)
+end
+heading("Visuals","Visuals")
+-- Sample client-visible models without listening to each model or changing it.
+do
+    local distances, limit, interval = {75,150,250}, 8, .75
+    local visuals, connection
+    local markers = {}
+    local panel = card("Visuals","Blueprint ESP",nil,183,"outline distance plot building")
+    local status = textBlock(panel,"",33,42)
+    local toggle, rangeButton
+
+    local function removeMarker(model, mark)
+        mark.outline:Destroy()
+        mark.tag:Destroy()
+        markers[model] = nil
+    end
+    function F.stopBlueprintESP()
+        if connection then connection:Disconnect(); connection = nil end
+        if visuals then visuals:Destroy(); visuals = nil end
+        table.clear(markers)
+    end
+
+    local function refresh()
+        local range = distances[cfg.blueprintRange]
+        local _, root = characterParts()
+        local origin = root and root:IsA("BasePart") and root.Position
+        local folder = workspace:FindFirstChild("PlayerModels")
+        local nearest = {}
+        if origin and folder then
+            for _, model in ipairs(folder:GetChildren()) do
+                if model:IsA("Model") then
+                    local kind, owner = model:FindFirstChild("Type"), model:FindFirstChild("Owner")
+                    if kind and kind:IsA("StringValue") and kind.Value == "Blueprint"
+                        and owner and owner:IsA("ObjectValue") and owner.Value == player then
+                        local anchor = model.PrimaryPart or model:FindFirstChild("BuildDependentWood")
+                        if anchor and anchor:IsA("BasePart") and anchor:IsDescendantOf(model) then
+                            local distance = (anchor.Position-origin).Magnitude
+                            if distance <= range then
+                                local at = #nearest+1
+                                while at > 1 and distance < nearest[at-1].distance do at = at-1 end
+                                if at <= limit then
+                                    table.insert(nearest,at,{model=model,anchor=anchor,distance=distance})
+                                    if #nearest > limit then nearest[limit+1] = nil end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        local visible = {}
+        for _, entry in ipairs(nearest) do visible[entry.model] = true end
+        for model, mark in pairs(markers) do
+            if not visible[model] then removeMarker(model,mark) end
+        end
+        for _, entry in ipairs(nearest) do
+            local model, anchor = entry.model, entry.anchor
+            local mark = markers[model]
+            if not mark then
+                local outline = make("Highlight",{Adornee=model, FillTransparency=1,
+                    DepthMode=Enum.HighlightDepthMode.AlwaysOnTop},visuals)
+                F.style(outline,"OutlineColor","accent")
+                local tag = make("BillboardGui",{Adornee=anchor, AlwaysOnTop=true, LightInfluence=0,
+                    Size=off(134,35), StudsOffsetWorldSpace=Vector3.new(0,2.5,0)},visuals)
+                local backing = frame(tag,"Blueprint label","shell")
+                backing.BackgroundTransparency = .15
+                corner(backing,7)
+                local name = label(backing,"",13,"text",size(1,-10,0,17),off(5,1),true)
+                local distance = label(backing,"",11,"muted",size(1,-10,0,15),off(5,18))
+                name.TextXAlignment, distance.TextXAlignment = Enum.TextXAlignment.Center, Enum.TextXAlignment.Center
+                mark = {outline=outline,tag=tag,name=name,distance=distance}
+                markers[model] = mark
+            end
+            local item = model:FindFirstChild("ItemName")
+            mark.tag.Adornee, mark.tag.MaxDistance = anchor, range
+            mark.name.Text = item and item:IsA("StringValue") and item.Value ~= "" and item.Value or "Blueprint"
+            mark.distance.Text = string.format("%d studs",math.floor(entry.distance+.5))
+        end
+        status.Text = not folder and "Waiting for LT2 building data to load."
+            or not origin and "Waiting for your character to load."
+            or #nearest == 0 and "No loaded blueprints of yours in range."
+            or ("Showing %d of up to %d nearby blueprints."):format(#nearest,limit)
+    end
+
+    function F.refreshBlueprintESP()
+        local inLT2 = game.PlaceId == 13822889
+        toggle.Text = cfg.blueprintESP and inLT2 and "Blueprint ESP: ON" or "Blueprint ESP: OFF"
+        rangeButton.Text = ("Range: %d studs (tap to change)"):format(distances[cfg.blueprintRange])
+        if not cfg.blueprintESP or not inLT2 then
+            F.stopBlueprintESP()
+            status.Text = inLT2 and "Show your nearby placed blueprints." or "Available in Lumber Tycoon 2."
+            return
+        end
+        if not connection then
+            visuals = make("Folder",{Name="EvianHubBlueprintESP"},workspace)
+            local elapsed = 0
+            connection = RunService.Heartbeat:Connect(function(dt)
+                elapsed = elapsed + dt
+                if S.alive and elapsed >= interval then
+                    elapsed = 0
+                    refresh()
+                end
+            end)
+        end
+        refresh()
+    end
+
+    toggle = button(panel,"",size(1,-24,0,44),off(12,79),function()
+        if game.PlaceId ~= 13822889 then return end
+        cfg.blueprintESP = not cfg.blueprintESP
+        F.refreshBlueprintESP()
+        F.save()
+    end,"selected")
+    rangeButton = button(panel,"",size(1,-24,0,44),off(12,130),function()
+        cfg.blueprintRange = cfg.blueprintRange % #distances + 1
+        F.refreshBlueprintESP()
+        F.save()
+    end)
 end
 heading("Utilities","Utilities")
 local errorRow = row("Utilities","Latest error",42)
@@ -2090,6 +2210,7 @@ end
 local reset = row(settings,"Reset to defaults",42)
 button(reset,"Reset to defaults",size(1,0,1,0),nil,function()
     cfg = valid({})
+    F.refreshBlueprintESP()
     S.mobileExpanded = false
     search.Text = ""
     for _, node in pairs(pages) do
@@ -2192,6 +2313,7 @@ F.layout()
 showPage(cfg.category)
 F.paintNav(false)
 F.refreshSettings()
+F.refreshBlueprintESP()
 F.telemetry()
 F.show(true)
 progress.Text = "Ready"
