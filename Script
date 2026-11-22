@@ -165,7 +165,7 @@ function F.retheme()
 end
 local off, size = UDim2.fromOffset, UDim2.new
 local function corner(object, radius)
-    make("UICorner", {CornerRadius = UDim.new(0, radius or 8)}, object)
+    make("UICorner", {CornerRadius = UDim.new(0, radius or 9)}, object)
 end
 local function border(object, key)
     local line = make("UIStroke", {ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Thickness = 1}, object)
@@ -200,8 +200,8 @@ function F.motion(object, slot, goals, seconds, forceOff)
 end
 local function button(parent, text, bounds, position, action, key)
     local b = make("TextButton", {Text = text, Size = bounds, Position = position or off(0,0),
-        AutoButtonColor = false, Font = Enum.Font.GothamSemibold, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd}, parent)
-    corner(b, 7)
+        AutoButtonColor = false, Font = Enum.Font.GothamSemibold, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd}, parent)
+    corner(b, 8)
     F.style(b, "BackgroundColor3", key or "control")
     F.style(b, "TextColor3", "text")
     if action then
@@ -245,6 +245,7 @@ local function logo(parent, position)
     line(emblem, 26,12,26,24,2,"accent")
     return emblem
 end
+
 -- One pointer owner at a time for touch and mouse, shared by sliders and drags.
 function F.pointer(input)
     return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
@@ -457,116 +458,196 @@ function F.layout()
     end
     if F.refreshSettings then F.refreshSettings() end
 end
-F.connect(UI.root:GetPropertyChangedSignal("AbsoluteSize"), F.layout)
-F.connect(UI.window:GetPropertyChangedSignal("AbsoluteSize"), function()
-    if F.refreshSettings then F.refreshSettings() end
-end)
 
--- Navigation and page registry
-local pageBuilders, pageFrames, navButtons = {}, {}, {}
-local activePage = "Home"
-local function setActivePage(name)
-    if not pageBuilders[name] then return end
-    activePage = name
-    cfg.category = name
-    for pageName, page in pairs(pageFrames) do page.Visible = pageName == name end
-    if F.paintNav then F.paintNav(false) end
-    F.save()
-end
-F.setPage = setActivePage
-function F.registerPage(name, builder)
-    if not known[name] or pageBuilders[name] then return false end
-    pageBuilders[name] = builder
-    return true
-end
-function F.page(name)
-    if pageFrames[name] then return pageFrames[name] end
-    local page = make("ScrollingFrame", {Name = name, Size = size(1,0,1,0),
-        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
-        AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y,
-        CanvasSize = off(0,0), Visible = false}, UI.pages)
-    F.style(page, "ScrollBarImageColor3", "muted")
-    make("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0,8)}, page)
-    make("UIPadding", {PaddingRight = UDim.new(0,7), PaddingBottom = UDim.new(0,8)}, page)
-    pageFrames[name] = page
-    return page
-end
-function F.section(parent, title, subtitle)
-    local card = frame(parent, "Section", "card", size(1,0,0,subtitle and 66 or 43))
-    corner(card, 9); border(card)
-    label(card, title, 13, "text", size(1,-24,0,19), off(12,8), true)
-    if subtitle then label(card, subtitle, 10, "muted", size(1,-24,0,16), off(12,31)) end
-    return card
-end
-function F.row(parent, title, description, height)
-    local row = frame(parent, "Setting row", nil, size(1,-16,0,height or 48), off(8,0))
-    label(row, title, 12, "text", size(1,-150,0,18), off(0,3), true)
-    if description then label(row, description, 10, "muted", size(1,-150,0,16), off(0,23)) end
-    return row
-end
-function F.action(parent, title, description, text, callback)
-    local row = F.row(parent, title, description, 52)
-    local control = button(row, text, off(112,32), size(1,-112,0,8), callback, "control")
-    return row, control
-end
-function F.toggle(parent, title, description, getter, setter)
-    local row = F.row(parent, title, description, 52)
-    local track = button(row, "", off(42,24), size(1,-48,0,14), function()
-        setter(not getter())
-    end, getter() and "accent" or "control")
-    corner(track, 12)
-    local dot = frame(track, "Toggle indicator", "text", off(16,16), off(getter() and 23 or 3,4))
-    corner(dot, 8)
-    local function refresh()
-        local enabled = getter()
-        F.style(track, "BackgroundColor3", enabled and "accent" or "control")
-        dot.Position = off(enabled and 23 or 3,4)
+header.InputBegan:Connect(function(input)
+    if not F.pointer(input) or not S.x then return end
+    local p, originX, originY = input.Position, S.x, S.y
+    local headerRight = header.AbsolutePosition.X + header.AbsoluteSize.X
+    if p.X >= headerRight-98 then return end
+    F.capture(input, function(pos)
+        local bounds = UI.root.AbsoluteSize
+        cfg.x = math.clamp((originX + pos.X - p.X - 8) / math.max(1,bounds.X-S.width-16),0,1)
+        cfg.y = math.clamp((originY + pos.Y - p.Y - 8) / math.max(1,bounds.Y-S.height-16),0,1)
+        F.layout()
+    end, F.save)
+end)
+UI.grip.InputBegan:Connect(function(input)
+    if not S.width then return end
+    local p, w, h, x, y = input.Position, S.width, S.height, S.x, S.y
+    F.capture(input, function(pos)
+        local bounds = UI.root.AbsoluteSize
+        local maxW = math.min(1080,bounds.X-16)
+        local maxH = math.min(720,bounds.Y-16)
+        if maxW < 1 or maxH < 1 then return end
+        cfg.width = math.floor(math.clamp(w+pos.X-p.X,math.min(440,maxW),maxW))
+        cfg.height = math.floor(math.clamp(h+pos.Y-p.Y,math.min(300,maxH),maxH))
+        cfg.x = math.clamp((x-8)/math.max(1,bounds.X-cfg.width-16),0,1)
+        cfg.y = math.clamp((y-8)/math.max(1,bounds.Y-cfg.height-16),0,1)
+        F.layout()
+    end, F.save)
+end)
+UI.float.InputBegan:Connect(function(input)
+    local p, fx, fy = input.Position, cfg.fx, cfg.fy
+    local dragged = false
+    F.capture(input, function(pos)
+        local dx, dy = pos.X-p.X, pos.Y-p.Y
+        if math.abs(dx)+math.abs(dy) > 7 then dragged = true; S.lastFloatDrag = os.clock() end
+        if not dragged then return end
+        local bounds = UI.root.AbsoluteSize
+        cfg.fx = math.clamp(fx+dx/math.max(1,bounds.X-65),0,1)
+        cfg.fy = math.clamp(fy+dy/math.max(1,bounds.Y-65),0,1)
+        F.layout()
+    end, function()
+        if dragged then S.lastFloatDrag = os.clock(); F.save() end
+    end)
+end)
+UI.float.Activated:Connect(function()
+    if os.clock()-(S.lastFloatDrag or -1) > .25 then F.show(true) end
+end)
+function F.show(open)
+    if not S.alive or open == S.open or S.closing then return end
+    S.open = open
+    S.transition = (S.transition or 0) + 1
+    local transition = S.transition
+    if open then
+        UI.float.Visible = false
+        UI.window.Visible = true
+        UI.group.GroupTransparency = cfg.animations and 1 or 0
+        UI.scale.Scale = cfg.animations and .985 or 1
+    else
+        search:ReleaseFocus()
+        UI.float.Visible = true
+        S.closeRequested = nil
     end
-    return row, refresh
+    F.motion(UI.group, "visibility", {GroupTransparency = open and 0 or 1}, .16)
+    F.motion(UI.scale, "visibility", {Scale = open and 1 or .985}, .16)
+    if not open then
+        local function hide()
+            if S.alive and S.transition == transition then UI.window.Visible = false end
+        end
+        if cfg.animations then task.delay(.17, hide) else hide() end
+    end
 end
-function F.choice(parent, title, description, options, getter, setter)
-    local row = F.row(parent, title, description, 52)
-    local current = label(row, tostring(getter()), 11, "accent", off(100,30), size(1,-100,0,10), true)
-    current.TextXAlignment = Enum.TextXAlignment.Right
-    local control = button(row, "‹", off(30,30), size(1,-142,0,10), function()
-        local index = table.find(options, getter()) or 1
-        setter(options[index == 1 and #options or index-1])
-    end)
-    button(row, "›", off(30,30), size(1,-36,0,10), function()
-        local index = table.find(options, getter()) or 1
-        setter(options[index == #options and 1 or index+1])
-    end)
-    local function refresh() current.Text = tostring(getter()) end
-    return row, refresh
+function F.confirmClose()
+    if not S.closeRequested or os.clock()-S.closeRequested > 4 then
+        S.closeRequested = os.clock()
+        F.notify("Tap × again to close Evian Hub. Use − to minimise.")
+        return
+    end
+    F.show(false)
+    S.closing = true
+    UI.float.Visible = false
+    if cfg.animations then task.delay(.18, cleanup) else cleanup() end
 end
-function F.slider(parent, title, description, minValue, maxValue, getter, setter)
-    local row = F.row(parent, title, description, 64)
-    local value = label(row, tostring(getter()), 11, "accent", off(72,18), size(1,-72,0,2), true)
+F.connect(Input.InputBegan, function(input, processed)
+    if processed or Input:GetFocusedTextBox() or cfg.shortcut == "Off" then return end
+    if input.KeyCode == Enum.KeyCode[cfg.shortcut] then F.show(not S.open) end
+end)
+F.connect(UI.root:GetPropertyChangedSignal("AbsoluteSize"), F.layout)
+
+-- Page and control builders. Register a card title and its container for search.
+local pages, nav, features, index = {}, {}, {pendingLogs = {}}, {}
+local function page(name)
+    local list = make("ScrollingFrame", {Name = name, Size = size(1,0,1,0), Visible = false,
+        BackgroundTransparency = 1, ScrollBarThickness = 3, CanvasSize = off(0,0),
+        ScrollingDirection = Enum.ScrollingDirection.Y, AutomaticCanvasSize = Enum.AutomaticSize.Y}, UI.pages)
+    F.style(list, "ScrollBarImageColor3", "accent")
+    make("UIPadding", {PaddingTop = UDim.new(0,2), PaddingBottom = UDim.new(0,13)}, list)
+    local flow = make("UIListLayout", {Padding = UDim.new(0,8), SortOrder = Enum.SortOrder.LayoutOrder}, list)
+    pages[name] = {list = list, flow = flow, order = 0}
+    return list
+end
+local function row(category, name, height, key)
+    local pageData = pages[category]
+    pageData.order = pageData.order + 1
+    local item = frame(pageData.list, name, key, size(1,-3,0,height))
+    item.LayoutOrder = pageData.order
+    if key then corner(item, 9); border(item) end
+    return item
+end
+local function heading(category, text)
+    label(row(category, text, 27), text, 16, "text", nil, nil, true)
+end
+local function textBlock(container, text, top, height)
+    local textUI = label(container, text, 12, "muted", size(1,-24,0,height), off(12,top))
+    textUI.TextWrapped, textUI.TextYAlignment = true, Enum.TextYAlignment.Top
+    return textUI
+end
+local function register(category, name, target, terms)
+    index[#index+1] = {category = category, name = name, target = target, terms = terms or ""}
+end
+local function card(category, title, description, height, terms)
+    local item = row(category, title, height or 91, "card")
+    label(item, title, 14, "text", size(1,-24,0,22), off(12,8), true)
+    if description then textBlock(item, description, 35, (height or 91)-41) end
+    register(category,title,item,terms)
+    return item
+end
+local function movementSlider(title, key, minimum, maximum)
+    local item = row("Movement",title,65,"card")
+    label(item,title,13,"text",size(1,-85,0,24),off(11,3))
+    local value = label(item,"",11,"accent",off(70,24),size(1,-81,0,3),true)
     value.TextXAlignment = Enum.TextXAlignment.Right
-    local rail = button(row, "", size(1,-4,0,6), off(2,45), nil, "control")
-    corner(rail, 3)
-    local fillBar = frame(rail, "Slider fill", "accent", size(0,0,1,0))
-    corner(fillBar, 3)
-    local knob = frame(rail, "Slider knob", "text", off(12,12))
-    corner(knob, 6)
-    knob.AnchorPoint = Vector2.new(.5,.5)
-    local function refresh()
-        local ratio = math.clamp((getter()-minValue)/(maxValue-minValue),0,1)
-        fillBar.Size = size(ratio,0,1,0)
-        knob.Position = size(ratio,0,.5,0)
-        value.Text = tostring(getter())
+    local pick = frame(item,title .. " slider",nil,size(1,-28,0,29),off(14,29))
+    pick.Active = true
+    local rail = frame(pick,"Rail","control",size(1,0,0,4),off(0,12))
+    corner(rail,2)
+    local fill = frame(rail,"Progress","accent")
+    corner(fill,2)
+    local thumb = frame(pick,"Slider thumb","accent",off(14,14),off(0,14))
+    thumb.AnchorPoint = Vector2.new(.5,.5); corner(thumb,7)
+    local function draw(immediate)
+        local current = features.movement[key]
+        local ratio = (current-minimum)/(maximum-minimum)
+        value.Text = tostring(current)
+        F.motion(fill,"value",{Size = size(ratio,0,1,0)},.08,immediate)
+        F.motion(thumb,"value",{Position = size(ratio,0,0,14)},.08,immediate)
     end
     local function update(position)
-        local ratio = math.clamp((position.X-rail.AbsolutePosition.X)/math.max(1,rail.AbsoluteSize.X),0,1)
-        setter(math.floor(minValue+(maxValue-minValue)*ratio+.5))
-        refresh()
+        if pick.AbsoluteSize.X <= 0 then return end
+        local ratio = math.clamp((position.X-pick.AbsolutePosition.X)/pick.AbsoluteSize.X,0,1)
+        features.movement[key] = math.floor((minimum+ratio*(maximum-minimum))*10+.5)/10
+        draw(false)
     end
-    rail.Activated:Connect(function() end)
-    rail.InputBegan:Connect(function(input)
-        if F.capture(input, update) then update(input.Position) end
+    pick.InputBegan:Connect(function(input)
+        local list = pages.Movement.list
+        if F.capture(input,update,function() list.ScrollingEnabled = true end) then
+            list.ScrollingEnabled = false
+            update(input.Position)
+        end
     end)
-    return row, refresh
+    draw(true)
+    register("Movement",title,item)
 end
+
+local iconPaths = {
+    home = {{5,12,12,6},{12,6,19,12},{7,11,7,18},{7,18,17,18},{17,18,17,11}},
+    move = {{6,17,18,7},{11,7,18,7},{18,7,18,14}},
+    build = {{6,8,18,8},{6,16,18,16},{6,8,6,16},{18,8,18,16},{12,8,12,16},{6,12,18,12}},
+    wood = {{12,4,5,15},{5,15,19,15},{19,15,12,4},{12,15,12,20}},
+    player = {{9,6,15,6},{15,6,15,11},{15,11,9,11},{9,11,9,6},{5,18,9,14},{9,14,15,14},{15,14,19,18}},
+    auto = {{7,14,7,7},{7,7,18,7},{15,4,18,7},{18,7,15,10},{17,10,17,17},{17,17,6,17},{9,14,6,17},{6,17,9,20}},
+    visual = {{4,12,8,8},{8,8,16,8},{16,8,20,12},{20,12,16,16},{16,16,8,16},{8,16,4,12},{10,12,14,12}},
+    utility = {{5,8,19,8},{5,12,19,12},{5,16,19,16},{10,6,10,10},{15,10,15,14},{8,14,8,18}},
+    settings = {{7,6,17,6},{17,6,20,12},{20,12,17,18},{17,18,7,18},{7,18,4,12},{4,12,7,6},{10,12,14,12}},
+}
+for order, category in ipairs(categories) do
+    local name, icon = category[1], category[2]
+    page(name)
+    local item = button(UI.nav, "", size(1,-2,0,34), nil, function() F.navigate(name) end, "side")
+    item.Name, item.LayoutOrder = name, order
+    local indicator = frame(item, "Selected indicator", "accent", off(2,20), off(2,7))
+    corner(indicator, 1)
+    local iconBox = frame(item, "Icon", nil, off(24,24), off(8,5))
+    for _, edge in ipairs(iconPaths[icon]) do line(iconBox, edge[1],edge[2],edge[3],edge[4],1.35,"muted") end
+    local title = label(item, name, 12, "muted", size(1,-36,1,0), off(33,0), true)
+    nav[name] = {item = item, indicator = indicator, icon = iconBox, title = title}
+end
+local resultsPage = page("Search results")
+function F.paintNav(animated)
+    local narrow = S.iconOnly
+    for name, node in pairs(nav) do
+        local selected = name == cfg.category
         local key = selected and "accent" or "muted"
         node.title.Visible, node.indicator.Visible = not narrow, selected
         node.icon.Position = off(narrow and 7 or 8,5)
@@ -786,7 +867,8 @@ function F.detect()
     else S.gameStatus = "Outside LT2" end
     local available = false
     if game.PlaceId == 13822889 then
-        for _, child in ipairs(workspace:GetChildren()) do            if child.Name == "TreeRegion" then available = true; break end
+        for _, child in ipairs(workspace:GetChildren()) do
+            if child.Name == "TreeRegion" then available = true; break end
         end
     end
     features.trees = available
@@ -1215,7 +1297,8 @@ do
         local op = operation
         if processed or not op or S.open or Input:GetFocusedTextBox() or S.pointer
             or os.clock() < (op.acceptAt or 0) or (op.stage ~= "tree" and op.stage ~= "mill") then return end
-        local camera = workspace.CurrentCamera        if not camera then prompt.Text = "Camera unavailable. Wait for it to load or cancel."; return end
+        local camera = workspace.CurrentCamera
+        if not camera then prompt.Text = "Camera unavailable. Wait for it to load or cancel."; return end
         local ray = camera:ViewportPointToRay(position.X,position.Y)
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
@@ -1433,7 +1516,8 @@ do
         title.Text = mode == "mill" and "Auto Sawmill" or "Dismember Tree"
         panel.Visible = true
         F.stopFly(); F.show(false)
-        task.spawn(function()            local ok, result, detail = xpcall(function()
+        task.spawn(function()
+            local ok, result, detail = xpcall(function()
                 local selected, reason = waitSelection(op,"tree","Tap a tree or cut tree in the game, then confirm it.")
                 if not selected then return nil,reason end
                 if not selected.model.Parent then return nil,"The selected tree disappeared." end
