@@ -796,6 +796,7 @@ end
 F.connect(player.CharacterAdded,function() F.stopFly(); features.movement.failed = false end)
 function F.cleanupFeatures()
     if F.stopFollow then F.stopFollow(true) end
+    if F.stopHardDrag then F.stopHardDrag() end
     if features.activity then features.activity.enabled, features.activity.records = false, {} end
     features.treeJob = (features.treeJob or 0)+1
     features.pendingCut = nil
@@ -1226,6 +1227,78 @@ button(errorRow,"Show latest error",size(1,0,1,0),nil,function()
     F.notify(S.lastError.message,true,S.lastError.diagnostic)
 end)
 register("Utilities","Latest error",errorRow,"diagnostics screenshot error")
+
+-- Strengthen the game's own drag controller while it exists.
+do
+    local enabled, workspaceConnections, draggers = false, {}, {}
+    local positionSettings = {P=120000, D=1000, MaxForce=Vector3.new(1000000,1000000,1000000)}
+    local gyroSettings = {P=1200, D=140, MaxTorque=Vector3.new(200,200,200)}
+    local function restore(controller, record)
+        for _, connection in ipairs(record.connections) do connection:Disconnect() end
+        for property, original in pairs(record.original) do
+            pcall(function()
+                if controller[property] == record.settings[property] then controller[property] = original end
+            end)
+        end
+    end
+    local function untrack(dragger)
+        local record = draggers[dragger]
+        if not record then return end
+        draggers[dragger] = nil
+        for _, connection in ipairs(record.connections) do connection:Disconnect() end
+        for controller, values in pairs(record.controllers) do restore(controller,values) end
+    end
+    local function trackController(record, controller)
+        if record.controllers[controller] then return end
+        local settings = controller.Name == "BodyPosition" and controller:IsA("BodyPosition") and positionSettings
+            or controller.Name == "BodyGyro" and controller:IsA("BodyGyro") and gyroSettings
+        if not settings then return end
+        local values = {original={}, settings=settings, connections={}}
+        record.controllers[controller] = values
+        for property, target in pairs(settings) do
+            values.original[property] = controller[property]
+            controller[property] = target
+            values.connections[#values.connections+1] = controller:GetPropertyChangedSignal(property):Connect(function()
+                if enabled and controller[property] ~= target then
+                    values.original[property] = controller[property]
+                    controller[property] = target
+                end
+            end)
+        end
+    end
+    local function track(dragger)
+        if dragger.Name ~= "Dragger" or draggers[dragger] then return end
+        local record = {connections={}, controllers={}}
+        draggers[dragger] = record
+        record.connections[#record.connections+1] = dragger.ChildAdded:Connect(function(child) trackController(record,child) end)
+        record.connections[#record.connections+1] = dragger.ChildRemoved:Connect(function(child)
+            local values = record.controllers[child]
+            if values then record.controllers[child] = nil; restore(child,values) end
+        end)
+        for _, child in ipairs(dragger:GetChildren()) do trackController(record,child) end
+    end
+    function F.stopHardDrag()
+        enabled = false
+        for _, connection in ipairs(workspaceConnections) do connection:Disconnect() end
+        workspaceConnections = {}
+        while next(draggers) do untrack(next(draggers)) end
+        if UI.hardDragButton then UI.hardDragButton.Text = "Hard dragger: OFF" end
+    end
+    local dragCard = card("Utilities","Hard dragger",nil,115,"drag heavy objects wood items")
+    textBlock(dragCard,"Makes the normal drag controls hold objects more firmly.",33,34)
+    UI.hardDragButton = button(dragCard,"Hard dragger: OFF",size(1,-24,0,35),off(12,70),function()
+        if enabled then F.stopHardDrag(); F.notify("Hard dragger off."); return end
+        if game.PlaceId ~= 13822889 then
+            F.notify("Hard dragger is available in Lumber Tycoon 2.",true,{code="D01",details="Open Lumber Tycoon 2 and try again."}); return
+        end
+        enabled = true
+        workspaceConnections[#workspaceConnections+1] = workspace.ChildAdded:Connect(track)
+        workspaceConnections[#workspaceConnections+1] = workspace.ChildRemoved:Connect(untrack)
+        for _, child in ipairs(workspace:GetChildren()) do track(child) end
+        UI.hardDragButton.Text = "Hard dragger: ON"
+        F.notify("Hard dragger on. Use the game's normal drag controls.")
+    end,"selected")
+end
 
 heading("Wood & Trees","Wood & Trees")
 local treeCard = card("Wood & Trees","Largest loaded tree",nil,174,"scan size species wood volume")
@@ -2124,3 +2197,4 @@ F.show(true)
 progress.Text = "Ready"
 fill.Size = size(1,0,1,0)
 task.delay(.55,function() if S.alive then loading:Destroy(); resizeNotifications() end end)
+
