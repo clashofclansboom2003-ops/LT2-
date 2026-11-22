@@ -512,7 +512,6 @@ end
 function F.layout()
     local bounds = UI.root.AbsoluteSize
     if bounds.X < 120 or bounds.Y < 150 then return end
-    UI.infoBar.Position = size(1,-8,0,bounds.X < 800 and 48 or 4)
     local maxW, maxH = math.min(bounds.X-16, 1080), maxMenuHeight(bounds)
     local w = math.floor(math.clamp(cfg.width, math.min(440,maxW), maxW))
     local h = math.floor(math.clamp(cfg.height, math.min(300,maxH), maxH))
@@ -1937,9 +1936,36 @@ do
         oldCleanup()
     end
 
+    -- Section IDs belong to a tree, so require a complete handoff from the
+    -- selected model before accepting a new log without a position check.
+    local function matchesCutLineage(model, candidate, logs, target, expected, count, standing, incoming)
+        local remaining
+        if standing then
+            if candidate ~= model and model.Parent and target.part.Parent == model then return false end
+        else
+            if candidate == model or model.Parent ~= logs then return false end
+            remaining = woodSections(model)
+            if not remaining or #remaining == 0 then return false end
+        end
+        if #incoming + (remaining and #remaining or 0) ~= count then return false end
+        local used, hasTarget = {}, false
+        for _, piece in ipairs(incoming) do
+            if not expected[piece.id] or used[piece.id] then return false end
+            used[piece.id] = true
+            if piece.id == target.id then hasTarget = true end
+        end
+        if remaining then
+            for _, piece in ipairs(remaining) do
+                if not expected[piece.id] or used[piece.id] then return false end
+                used[piece.id] = true
+            end
+        end
+        return hasTarget
+    end
+
     -- A new log must be near the targeted section and retain its section ID.
     -- This avoids taking an unrelated log produced by another cut nearby.
-    local function cut(op, model, section, height)
+    local function cut(op, model, section, height, sourceSections, standing)
         local event = model.Parent and model:FindFirstChild("CutEvent")
         if not event or section.part.Parent ~= model then return nil,"The selected section is no longer available." end
         local species = model:FindFirstChild("TreeClass")
@@ -1948,8 +1974,16 @@ do
         local damage, cooldown, interval, reason = axeStats(axe,species.Value)
         if not damage then return nil,"Axe data unavailable: " .. tostring(reason) end
         local position, candidates, seenAt, started = section.part.Position, {}, nil, false
+        local expected, candidateSeen
+        if op.mode == "split" and sourceSections then
+            expected, candidateSeen = {}, {}
+            for _, piece in ipairs(sourceSections) do expected[piece.id] = true end
+        end
         local connection = op.logs.ChildAdded:Connect(function(log)
-            if started then candidates[#candidates+1] = log end
+            if started and (not candidateSeen or not candidateSeen[log]) then
+                if candidateSeen then candidateSeen[log] = true end
+                candidates[#candidates+1] = log
+            end
         end)
         op.logConnection = connection
         op.moved = true
@@ -1981,9 +2015,15 @@ do
                     local sections = woodSections(candidate)
                     if owner and owner:IsA("ObjectValue") and owner.Value == player and class
                         and class:IsA("StringValue") and class.Value == species.Value and sections then
-                        for _, piece in ipairs(sections) do
-                            if piece.id == section.id and (candidate == found or (piece.part.Position-position).Magnitude <= 30) then
-                                match, matches = candidate, matches+1; break
+                        if expected then
+                            if matchesCutLineage(model,candidate,op.logs,section,expected,#sourceSections,standing,sections) then
+                                match, matches = candidate, matches+1
+                            end
+                        else
+                            for _, piece in ipairs(sections) do
+                                if piece.id == section.id and (candidate == found or (piece.part.Position-position).Magnitude <= 30) then
+                                    match, matches = candidate, matches+1; break
+                                end
                             end
                         end
                     end
@@ -2005,7 +2045,8 @@ do
         end
         connection:Disconnect(); op.logConnection = nil
         if not active(op) then return nil,"cancelled" end
-        if ambiguous then return nil,"Several nearby logs matched the cut; selection is ambiguous." end
+        if ambiguous then return nil,expected and "Several logs matched the cut; selection is ambiguous."
+            or "Several nearby logs matched the cut; selection is ambiguous." end
         if not found or not seenAt or os.clock()-seenAt < .5 then return nil,"No matching new log appeared within 20 seconds." end
         return found
     end
@@ -2015,7 +2056,7 @@ do
         if not sections or #sections == 0 then return nil,"Wood sections or their IDs are missing." end
         if selection.extra then
             op.step = "Cutting standing tree"
-            local felled, reason = cut(op,initial,sections[1],.3)
+            local felled, reason = cut(op,initial,sections[1],.3,sections,true)
             if not felled then return nil,reason end
             local ids = {}
             for _,piece in ipairs(sections) do ids[piece.id] = true end
@@ -2051,7 +2092,7 @@ do
                 local target = pieces[2]
                 op.step = "Separating section " .. tostring(target.id)
                 prompt.Text = op.step .. "…"
-                local branch, reason = cut(op,model,target,0)
+                local branch, reason = cut(op,model,target,0,pieces,false)
                 if not branch then return nil,reason end
                 -- Wait for both halves to replicate. Each original ID must occur exactly once.
                 local expected = {}
