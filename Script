@@ -1225,9 +1225,40 @@ heading("Visuals","Visuals")
 -- Sample client-visible models without listening to each model or changing it.
 do
     local distances, limit, interval = {75,150,250}, 8, .75
+    -- Standard totals from the LT2 community wiki (Blueprints, revision 293445).
+    -- Match names only; these values do not reflect partial fills or Super Blueprints.
+    local woodCosts = {
+        smoothwall=10, ["(thin)smoothwall"]=6, smoothwallcorner=8,
+        ["(thin)shortsmoothwall"]=6, shortsmoothwall=4, shortsmoothwallcorner=5,
+        smoothwallstub=4, ["(thin)smoothwallstub"]=3, smoothwallcornerstub=3,
+        corrugatedwall=10, ["(thin)corrugatedwall"]=6, corrugatedwallcorner=8,
+        shortcorrugatedwall=6, ["(thin)shortcorrugatedwall"]=4, shortcorrugatedwallcorner=5,
+        corrugatedwallstub=4, ["(thin)corrugatedwallstub"]=3, corrugatedwallcornerstub=3,
+        fence=8, ["(thin)fence"]=5, fencecorner=6,
+        shortfence=5, ["(thin)shortfence"]=3, shortfencecorner=4,
+        largefloor=18, floor=6, smallfloor=3,
+        tinyfloor=1, largetile=6, tile=2,
+        smalltile=1, tinytile=1, basicdoor=10,
+        halfdoor=6, fatdoor=18, ["4/4wedge"]=14,
+        ["4/4x1wedge"]=5, ["4/4cornerwedge"]=14, ["3/4wedge"]=12,
+        ["3/4x1wedge"]=4, ["3/4cornerwedge"]=12, ["2/4wedge"]=10,
+        ["2/4x1wedge"]=3, ["2/4cornerwedge"]=10, ["1/4wedge"]=8,
+        ["1/4x1wedge"]=3, ["1/4cornerwedge"]=8, ["3/3wedge"]=10,
+        ["3/3x1wedge"]=3, ["3/3cornerwedge"]=10, ["2/3wedge"]=8,
+        ["2/3x1wedge"]=3, ["2/3cornerwedge"]=8, ["1/3wedge"]=6,
+        ["1/3x1wedge"]=2, ["1/3cornerwedge"]=6, ["1/2wedge"]=6,
+        ["1/2x1wedge"]=2, ["2/2cornerwedge"]=8, ["2/2wedge"]=8,
+        ["2/2x1wedge"]=3, ["1/2cornerwedge"]=6, ["1/1wedge"]=4,
+        ["1/1x1wedge"]=1, ["1/1cornerwedge"]=4, stairs=10,
+        steepstairs=14, mundanechair=6, squaretable=8,
+        longtable=14, thincabinet=8, kitchencabinet=15,
+        kitchencabinetcorner=15, widekitchencabinetcorner=22, countertop=18,
+        thincountertop=10, countertopwithsink=30, post=3,
+        ladder=6,
+    }
     local visuals, connection
     local markers = {}
-    local panel = card("Visuals","Blueprint ESP",nil,183,"outline distance plot building")
+    local panel = card("Visuals","Blueprint ESP",nil,183,"outline range wood cost plot building")
     local status = textBlock(panel,"",33,42)
     local toggle, rangeButton
 
@@ -1288,15 +1319,18 @@ do
                 backing.BackgroundTransparency = .15
                 corner(backing,7)
                 local name = label(backing,"",13,"text",size(1,-10,0,17),off(5,1),true)
-                local distance = label(backing,"",11,"muted",size(1,-10,0,15),off(5,18))
-                name.TextXAlignment, distance.TextXAlignment = Enum.TextXAlignment.Center, Enum.TextXAlignment.Center
-                mark = {outline=outline,tag=tag,name=name,distance=distance}
+                local wood = label(backing,"",11,"muted",size(1,-10,0,15),off(5,18))
+                name.TextXAlignment, wood.TextXAlignment = Enum.TextXAlignment.Center, Enum.TextXAlignment.Center
+                mark = {outline=outline,tag=tag,name=name,wood=wood}
                 markers[model] = mark
             end
             local item = model:FindFirstChild("ItemName")
             mark.tag.Adornee, mark.tag.MaxDistance = anchor, range
             mark.name.Text = item and item:IsA("StringValue") and item.Value ~= "" and item.Value or "Blueprint"
-            mark.distance.Text = string.format("%d studs",math.floor(entry.distance+.5))
+            local key = mark.name.Text:lower():gsub("%s+", "")
+            local units = woodCosts[key]
+            mark.wood.Text = units and ("Base: %d wood %s"):format(units,units == 1 and "unit" or "units")
+                or "Wood cost unknown"
         end
         status.Text = not folder and "Waiting for LT2 building data to load."
             or not origin and "Waiting for your character to load."
