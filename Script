@@ -1294,93 +1294,6 @@ local function axeStats(axe, species)
     end
     return damage, cooldown, math.max(.12,cooldown)
 end
-
--- Tree jobs share one tool lease. Respect a later manual tool change and never
--- try to reclaim a tool that another action or the player has selected.
-local function releaseAxe(holder)
-    local lease = holder.axeLease
-    if not lease then return end
-    holder.axeLease = nil
-    if lease.added then lease.added:Disconnect() end
-    if lease.removed then lease.removed:Disconnect() end
-    local character, humanoid, axe = lease.character, lease.humanoid, lease.axe
-    if not lease.switched or lease.interrupted or player.Character ~= character
-        or not humanoid.Parent or humanoid.Health <= 0 or axe.Parent ~= character
-        or character:FindFirstChildOfClass("Tool") ~= axe then return end
-    local backpack = player:FindFirstChildOfClass("Backpack")
-    if lease.previous then
-        if backpack and lease.previous.Parent == backpack then humanoid:EquipTool(lease.previous) end
-    else
-        humanoid:UnequipTools()
-    end
-end
-
-local function acquireAxe(holder, character, humanoid, species, active)
-    local lease = holder.axeLease
-    if lease then
-        if lease.interrupted or player.Character ~= character or lease.axe.Parent ~= character
-            or character:FindFirstChildOfClass("Tool") ~= lease.axe then
-            return nil,nil,nil,nil,"The selected axe was changed or became unavailable."
-        end
-        local damage, cooldown, interval, reason
-        if lease.species == species then
-            damage, cooldown, interval = lease.damage, lease.cooldown, lease.interval
-        else
-            damage, cooldown, interval, reason = axeStats(lease.axe,species)
-        end
-        if not active() then return nil,nil,nil,nil,"cancelled" end
-        if lease.interrupted or lease.axe.Parent ~= character or character:FindFirstChildOfClass("Tool") ~= lease.axe then
-            return nil,nil,nil,nil,"The selected axe was changed or became unavailable."
-        end
-        if not damage then return nil,nil,nil,nil,"Axe data unavailable: " .. tostring(reason) end
-        lease.species, lease.damage, lease.cooldown, lease.interval = species,damage,cooldown,interval
-        return lease.axe,damage,cooldown,interval
-    end
-    local previous = character:FindFirstChildOfClass("Tool")
-    local backpack = player:FindFirstChildOfClass("Backpack")
-    local choices = {}
-    if previous then choices[#choices+1] = previous end
-    if backpack then
-        for _, tool in ipairs(backpack:GetChildren()) do
-            if tool:IsA("Tool") then choices[#choices+1] = tool end
-        end
-    end
-    for _, axe in ipairs(choices) do
-        local damage, cooldown, interval = axeStats(axe,species)
-        if not active() then return nil,nil,nil,nil,"cancelled" end
-        if character:FindFirstChildOfClass("Tool") ~= previous then
-            return nil,nil,nil,nil,"The selected tool changed while checking axes."
-        end
-        if damage and (axe == previous or (backpack and axe.Parent == backpack)) then
-            lease = {axe=axe,character=character,humanoid=humanoid,previous=previous,switched=axe ~= previous,
-                species=species,damage=damage,cooldown=cooldown,interval=interval}
-            holder.axeLease = lease
-            if lease.switched then humanoid:EquipTool(axe) end
-            local deadline = os.clock()+2
-            while active() and holder.axeLease == lease and axe.Parent ~= character and os.clock() < deadline do
-                local equipped = character:FindFirstChildOfClass("Tool")
-                if equipped and equipped ~= previous and equipped ~= axe then break end
-                task.wait(.05)
-            end
-            if not active() or holder.axeLease ~= lease then
-                releaseAxe(holder)
-                return nil,nil,nil,nil,"cancelled"
-            end
-            if axe.Parent ~= character or character:FindFirstChildOfClass("Tool") ~= axe then
-                releaseAxe(holder)
-                return nil,nil,nil,nil,"The axe could not be equipped."
-            end
-            lease.added = character.ChildAdded:Connect(function(child)
-                if child:IsA("Tool") and child ~= axe then lease.interrupted = true end
-            end)
-            lease.removed = character.ChildRemoved:Connect(function(child)
-                if child == axe then lease.interrupted = true end
-            end)
-            return axe,damage,cooldown,interval
-        end
-    end
-    return nil,nil,nil,nil,"No suitable axe with valid LT2 settings is available."
-end
 function F.startTree(automatic)
     local function report(code, message, step, cause)
         F.notify(message,true,F.treeDiagnostic(code,step,cause))
@@ -1405,14 +1318,11 @@ function F.startTree(automatic)
     features.treeJob = (features.treeJob or 0)+1
     local job = features.treeJob
     local original = root.CFrame
-    local toolHolder, moved = {}, false
     local destination = original.Position + Vector3.new(0,3,0)
     local function restorePosition()
         if features.restoreTree ~= restorePosition then return end
         features.restoreTree = nil
-        local ok, err = pcall(releaseAxe,toolHolder)
-        if not ok then warn("[Evian Hub] Restore tool:",err) end
-        if moved and root.Parent and player.Character == character then root.CFrame = original end
+        if root.Parent and player.Character == character then root.CFrame = original end
     end
     features.restoreTree = restorePosition
     local function active()
@@ -1432,17 +1342,15 @@ function F.startTree(automatic)
                 local tree, wood = findTree(choice[2])
                 if not tree then return failure("T08","No eligible " .. choice[1] .. " tree is loaded.") end
                 step = "Checking axe"
-                local axe, damage, cooldown, interval, reason = acquireAxe(toolHolder,character,humanoid,choice[2],active)
-                if not axe then
-                    if reason == "cancelled" then return end
-                    return failure("T09","An axe could not be selected.",reason)
-                end
+                local axe = character:FindFirstChildOfClass("Tool")
+                if not axe then return failure("T09","Equip an axe before bringing a tree.") end
+                local damage, cooldown, interval, reason = axeStats(axe,choice[2])
+                if not damage then return failure("T10","The equipped axe's LT2 settings are unavailable.",reason) end
                 if not tree.Parent or not wood.Parent then return failure("T11","The selected tree is no longer available.") end
                 F.stopFly()
                 local cut = {species = choice[2], position = wood.Position}
                 features.pendingCut = cut
                 step = "Going to tree"
-                moved = true
                 root.CFrame = wood.CFrame + Vector3.new(4,2,2)
                 F.notify("Cutting the largest loaded " .. choice[1] .. ".")
                 task.wait(.3)
@@ -1450,10 +1358,7 @@ function F.startTree(automatic)
                 local nextSwing = 0
                 step = "Cutting"
                 while active() and features.pendingCut == cut and not cut.log and os.clock() < deadline do
-                    if toolHolder.axeLease.interrupted or axe.Parent ~= character
-                        or character:FindFirstChildOfClass("Tool") ~= axe then
-                        return failure("T12","The selected axe was changed or became unavailable.")
-                    end
+                    if axe.Parent ~= character then return failure("T12","The equipped axe became unavailable.") end
                     local owner = tree:FindFirstChild("Owner")
                     if owner and (not owner:IsA("ObjectValue") or (owner.Value and owner.Value ~= player)) then
                         return failure("T13","The selected tree is no longer available.","Tree ownership changed")
@@ -1471,7 +1376,6 @@ function F.startTree(automatic)
                 if features.pendingCut == cut then features.pendingCut = nil end
                 if not active() then return end
                 if not log then return failure("T14","No matching log appeared; the cut may have been rejected.","Timed out after 20 seconds") end
-                releaseAxe(toolHolder)
             end
             step = "Checking log"
             if not log or log.model.Parent ~= features.logFolder or log.part.Parent ~= log.model
@@ -1484,7 +1388,6 @@ function F.startTree(automatic)
             end
             F.stopFly()
             step = "Moving log"
-            moved = true
             root.CFrame = log.part.CFrame + Vector3.new(4,2,2)
             if not available() then return failure("T16","The log became unavailable before moving.") end
             if ownership then
@@ -1492,16 +1395,16 @@ function F.startTree(automatic)
                 ownership:FireServer(log.part)
             end
             task.wait(.5)
-            local requested = false
+            local moved = false
             for _ = 1,8 do
                 if not available() then return failure("T17","The log or character became unavailable during the move.") end
                 drag:FireServer(log.model)
                 log.model:PivotTo(log.model:GetPivot() + (destination-log.part.Position))
-                requested = true
+                moved = true
                 root.CFrame = original
                 task.wait(.25)
             end
-            if requested then return "Tree move requested. Check whether the server accepted it.", true end
+            if moved then return "Tree move requested. Check whether the server accepted it.", true end
         end, debug.traceback)
         features.pendingCut = nil
         local restored, restoreError = pcall(restorePosition)
@@ -1618,8 +1521,6 @@ do
         clearHighlight(op)
         if op.logConnection then op.logConnection:Disconnect(); op.logConnection = nil end
         if op.outputConnection then op.outputConnection:Disconnect(); op.outputConnection = nil end
-        local released, releaseError = pcall(releaseAxe,op)
-        if not released then warn("[Evian Hub] Restore tool:",releaseError) end
         if op.moved and op.original and op.root and op.root.Parent and player.Character == op.character then
             local ok, err = pcall(function() op.root.CFrame = op.original end)
             if not ok then warn("[Evian Hub] Wood action return:",err) end
@@ -1698,20 +1599,16 @@ do
         oldCleanup()
     end
 
-    -- A new log must be near the targeted section and retain its section ID.
-    -- This avoids taking an unrelated log produced by another cut nearby.
+    -- A new log must initially be near the targeted section and retain its ID.
+    -- Keep tracking the section while it moves and allow a matched log to move away.
     local function cut(op, model, section, height)
         local event = model.Parent and model:FindFirstChild("CutEvent")
         if not event or section.part.Parent ~= model then return nil,"The selected section is no longer available." end
         local species = model:FindFirstChild("TreeClass")
-        if not species or not species:IsA("StringValue") then return nil,"Tree species is unavailable." end
-        local axe, damage, cooldown, interval, reason = acquireAxe(op,op.character,op.humanoid,species.Value,function() return active(op) end)
-        if not axe then return nil,reason end
-        local axeName = axe:FindFirstChild("ToolName")
-        op.axeName = axeName and axeName:IsA("StringValue") and axeName.Value or axe.Name
-        if not model.Parent or section.part.Parent ~= model or not event.Parent then
-            return nil,"The selected section is no longer available."
-        end
+        local axe = op.character:FindFirstChildOfClass("Tool")
+        if not species or not species:IsA("StringValue") or not axe then return nil,"Equip an axe before cutting." end
+        local damage, cooldown, interval, reason = axeStats(axe,species.Value)
+        if not damage then return nil,"Axe data unavailable: " .. tostring(reason) end
         local position, candidates, seenAt, started = section.part.Position, {}, nil, false
         local connection = op.logs.ChildAdded:Connect(function(log)
             if started then candidates[#candidates+1] = log end
@@ -1723,6 +1620,7 @@ do
         local deadline, nextSwing = os.clock()+20, 0
         local found, ambiguous
         while active(op) and os.clock() < deadline do
+            if section.part.Parent == model then position = section.part.Position end
             local match, matches = nil, 0
             for _, candidate in ipairs(candidates) do
                 if candidate:IsA("Model") and candidate.Parent == op.logs then
@@ -1731,7 +1629,7 @@ do
                     if owner and owner:IsA("ObjectValue") and owner.Value == player and class
                         and class:IsA("StringValue") and class.Value == species.Value and sections then
                         for _, piece in ipairs(sections) do
-                            if piece.id == section.id and (piece.part.Position-position).Magnitude <= 30 then
+                            if piece.id == section.id and (candidate == found or (piece.part.Position-position).Magnitude <= 30) then
                                 match, matches = candidate, matches+1; break
                             end
                         end
@@ -1743,11 +1641,7 @@ do
                 if match ~= found then found, seenAt = match, os.clock() end
                 if os.clock()-seenAt >= .5 then break end
             else found, seenAt = nil, nil end
-            if op.axeLease.interrupted or axe.Parent ~= op.character
-                or op.character:FindFirstChildOfClass("Tool") ~= axe then
-                connection:Disconnect(); op.logConnection = nil
-                return nil,"The selected axe was changed or became unavailable."
-            end
+            if axe.Parent ~= op.character then break end
             if not found and model.Parent and section.part.Parent == model and event.Parent and os.clock() >= nextSwing then
                 started = true
                 op.proxy:FireServer(event,{tool=axe,faceVector=Vector3.new(1,0,0),height=height,
@@ -1908,7 +1802,10 @@ do
                 if not model.Parent or not inlet.Parent then break end
                 task.wait(.1)
             end
-            op.outputConnection:Disconnect(); op.outputConnection = nil
+            if op.outputConnection then
+                op.outputConnection:Disconnect()
+                op.outputConnection = nil
+            end
             if not active(op) then return nil,"cancelled" end
             if not model.Parent or not inlet.Parent then return nil,"The selected sawmill disappeared." end
             if not observed or log.Parent then
@@ -1930,8 +1827,11 @@ do
         local proxy = remote(interaction,"RemoteProxy")
         if not humanoid or not root then report("Wait for your character to load.","Humanoid or root missing"); return end
         if not logs or not proxy then report("Tree actions are unavailable.","LogModels or RemoteProxy missing"); return end
+        if not player.Character:FindFirstChildOfClass("Tool") then report("Equip an axe first.","No tool equipped"); return end
+        local equipped = player.Character:FindFirstChildOfClass("Tool")
+        local axeName = equipped:FindFirstChild("ToolName")
         local op = {mode=mode,character=player.Character,humanoid=humanoid,root=root,original=root.CFrame,
-            logs=logs,proxy=proxy,step="Selecting tree"}
+            logs=logs,proxy=proxy,step="Selecting tree",axeName=axeName and axeName:IsA("StringValue") and axeName.Value or equipped.Name}
         operation, features.treeBusy = op, true
         title.Text = mode == "mill" and "Auto Sawmill" or "Dismember Tree"
         panel.Visible = true
@@ -1945,7 +1845,6 @@ do
                 setStage(op,"working","Separating the selected tree…")
                 local pieces; pieces, reason = dismember(op,selected)
                 if not pieces then return nil,reason end
-                releaseAxe(op)
                 if mode ~= "mill" then
                     if not op.splits then return "Selected tree already has one wood section." end
                     return "Separated " .. #pieces .. " log(s)."
