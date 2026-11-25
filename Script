@@ -1214,7 +1214,199 @@ UI.followName.TextXAlignment = Enum.TextXAlignment.Center
 button(followCard,"›",off(38,35),size(1,-50,0,70),function() F.changeFollow(1) end).Name = "Next player"
 UI.followButton = button(followCard,"Start following",size(1,-24,0,35),off(12,112),function() F.toggleFollow() end,"selected")
 UI.followStatus = textBlock(followCard,"Your camera is on your character.",154,30)
-for _, name in ipairs({"Building","Automation","Visuals"}) do
+heading("Building","Building")
+
+-- Wire Art Studio: design-local geometry and a guide for manual placement.
+do
+    -- Each pair is an X/Y point (Y down); slashes start a new pen stroke.
+    local glyphs = {
+        A="052045/1333", B="05003041423303/33444505", C="40010545",
+        D="05003042433405", E="40000545/0343", F="400005/0343",
+        G="400105454323", H="0005/4045/0343", I="0040/2025/0545",
+        J="004044350504", K="0005/400345", L="000545",
+        M="0500224045", N="05004540", O="103041443515040110",
+        P="05003041423303", Q="103041443515040110/2345", R="05003041423303/2345",
+        S="401001021343443505", T="0040/2025", U="000415354440",
+        V="002540", W="0015233540", X="0045/4005",
+        Y="002340/2325", Z="00400545",
+        ["0"]="103041443515040110", ["1"]="112025/1535",
+        ["2"]="01103041420545", ["3"]="00402243443505",
+        ["4"]="000343/4045", ["5"]="4000023243443505",
+        ["6"]="40100104354544433303", ["7"]="004015",
+        ["8"]="1030414233030210/03444535050403", ["9"]="45051443020110304145",
+        ["-"]="0343",
+    }
+    local modes = {"Text","Heart","Star","Diamond","Rectangle"}
+    local presets = {Heart="4804021131425171828448", Star="4053936579471925033340",
+        Diamond="4084480440", Rectangle="0080850500"}
+
+    local function makePlan(mode, raw, width, turns)
+        if not width or not (width >= 2 and width <= 120) then
+            return nil,"Enter a width from 2 to 120 studs."
+        end
+        local paths, minX, minY, maxX, maxY = {}, math.huge, math.huge, -math.huge, -math.huge
+        local function add(encoded, offset)
+            for stroke in encoded:gmatch("[^/]+") do
+                local points = {}
+                for x, y in stroke:gmatch("(%d)(%d)") do
+                    x, y = tonumber(x)+offset, tonumber(y)
+                    points[#points+1] = {x=x,y=y}
+                    minX, minY = math.min(minX,x), math.min(minY,y)
+                    maxX, maxY = math.max(maxX,x), math.max(maxY,y)
+                end
+                paths[#paths+1] = points
+            end
+        end
+        if mode == "Text" then
+            if #raw > 16 or raw:find("[^A-Za-z0-9 %-]") then
+                return nil,"Use up to 16 letters, numbers, spaces or hyphens."
+            end
+            raw = raw:upper()
+            for i = 1,#raw do
+                local glyph = glyphs[raw:sub(i,i)]
+                if glyph then add(glyph,(i-1)*6) end
+            end
+            if #paths == 0 then return nil,"Enter some text to preview." end
+        else
+            add(presets[mode],0)
+        end
+        local scale = width/(maxX-minX)
+        local w, h = width, (maxY-minY)*scale
+        local plan = {paths=paths,width=w,height=h,segments=0,length=0}
+        if turns % 2 == 1 then plan.width, plan.height = h, w end
+        for _, path in ipairs(paths) do
+            local prev
+            for _, point in ipairs(path) do
+                local x, y = (point.x-minX)*scale, (maxY-point.y)*scale
+                if turns == 1 then x, y = h-y, x
+                elseif turns == 2 then x, y = w-x, h-y
+                elseif turns == 3 then x, y = y, w-x end
+                point.x, point.y = math.max(0,x), math.max(0,y)
+                if prev then
+                    local dx, dy = point.x-prev.x, point.y-prev.y
+                    plan.length = plan.length+math.sqrt(dx*dx+dy*dy)
+                    plan.segments = plan.segments+1
+                end
+                prev = point
+            end
+        end
+        return plan
+    end
+
+    local studio = row("Building","Wire Art Studio",0,"card")
+    studio.AutomaticSize = Enum.AutomaticSize.Y
+    make("UIPadding",{PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,8),
+        PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},studio)
+    make("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,5)},studio)
+    register("Building","Wire Art Studio",studio,"wire art lettering text shape blueprint preview manual building")
+    local order = 0
+    local function place(object)
+        order = order+1
+        object.LayoutOrder = order
+        return object
+    end
+    local function wrapped(text,key)
+        local item = place(label(studio,text,12,key,size(1,0,0,0)))
+        item.AutomaticSize, item.TextWrapped, item.TextTruncate = Enum.AutomaticSize.Y,true,Enum.TextTruncate.None
+        return item
+    end
+    local function field(parent,name,value,placeholder,bounds,position)
+        local box = make("TextBox",{Name=name,Text=value,PlaceholderText=placeholder,Size=bounds,
+            Position=position or off(0,0),ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=13,
+            TextXAlignment=Enum.TextXAlignment.Left},parent)
+        corner(box,7)
+        make("UIPadding",{PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},box)
+        F.style(box,"BackgroundColor3","side")
+        F.style(box,"TextColor3","text")
+        F.style(box,"PlaceholderColor3","muted")
+        return box
+    end
+    place(label(studio,"Wire Art Studio",14,"accent",size(1,0,0,21),nil,true))
+    wrapped("Design a 2D outline and follow the strokes with LT2’s normal wire controls.","muted")
+    local mode, turns, plan, selected = 1,0,nil,1
+    local modeButton, rotateButton
+    local generate, showStroke
+    modeButton = place(button(studio,"Design: Text  ›",size(1,0,0,34),nil,function()
+        mode = mode % #modes+1
+        generate()
+    end))
+    local input = place(field(studio,"Wire text","EVIAN","Up to 16 letters or numbers",size(1,0,0,34)))
+    local sizing = place(frame(studio,"Wire dimensions",nil,size(1,0,0,49)))
+    label(sizing,"Base width (studs)",11,"muted",size(.5,-4,0,15))
+    local width = field(sizing,"Width in studs","24","2–120",size(.5,-4,0,34),off(0,15))
+    rotateButton = button(sizing,"Rotate: 0°",size(.5,-4,0,34),size(.5,4,0,15),function()
+        turns = (turns+1) % 4
+        generate()
+    end)
+    place(button(studio,"Generate preview",size(1,0,0,34),nil,function() generate() end,"selected"))
+    local preview = place(frame(studio,"Wire preview","side",size(1,0,0,112)))
+    preview.ClipsDescendants = true
+    corner(preview,7)
+    local drawing = frame(preview,"Wire paths")
+    local summary = wrapped("","muted")
+    local navigation = place(frame(studio,"Stroke navigation",nil,size(1,0,0,34)))
+    button(navigation,"‹",off(42,34),nil,function() showStroke(-1) end).Name = "Previous stroke"
+    button(navigation,"›",off(42,34),size(1,-42,0,0),function() showStroke(1) end).Name = "Next stroke"
+    local current = label(navigation,"",12,"accent",size(1,-92,1,0),off(46,0),true)
+    current.TextXAlignment = Enum.TextXAlignment.Center
+    local instructions = wrapped("Start at the design’s lower-left corner. X goes right and Y goes up.","muted")
+    local coordinates = wrapped("","text")
+
+    local function redraw()
+        drawing:ClearAllChildren()
+        if not plan then return end
+        local bounds = preview.AbsoluteSize
+        if bounds.X <= 16 or bounds.Y <= 16 then return end
+        local scale = math.min((bounds.X-16)/math.max(plan.width,.001),(bounds.Y-16)/math.max(plan.height,.001))
+        local left, bottom = (bounds.X-plan.width*scale)/2,(bounds.Y+plan.height*scale)/2
+        local function draw(path,key,thickness)
+            for i = 2,#path do
+                local a,b = path[i-1],path[i]
+                line(drawing,left+a.x*scale,bottom-a.y*scale,left+b.x*scale,bottom-b.y*scale,thickness,key)
+            end
+        end
+        for i,path in ipairs(plan.paths) do if i ~= selected then draw(path,"muted",2) end end
+        draw(plan.paths[selected],"accent",3)
+        local start = plan.paths[selected][1]
+        local marker = frame(drawing,"Stroke start","accent",off(7,7),off(left+start.x*scale,bottom-start.y*scale))
+        marker.AnchorPoint = Vector2.new(.5,.5)
+        corner(marker,4)
+    end
+    showStroke = function(delta)
+        if not plan then return end
+        selected = (selected-1+delta) % #plan.paths+1
+        current.Text = string.format("Stroke %d / %d",selected,#plan.paths)
+        local points = {}
+        for _,point in ipairs(plan.paths[selected]) do
+            points[#points+1] = string.format("(%.2f, %.2f)",point.x,point.y)
+        end
+        coordinates.Text = table.concat(points," → ")
+        redraw()
+    end
+    generate = function()
+        local kind = modes[mode]
+        modeButton.Text = "Design: " .. kind .. "  ›"
+        input.Visible = kind == "Text"
+        rotateButton.Text = "Rotate: " .. turns*90 .. "°"
+        local reason
+        plan, reason = makePlan(kind,input.Text,tonumber(width.Text),turns)
+        selected = 1
+        local ready = plan ~= nil
+        preview.Visible, navigation.Visible, instructions.Visible, coordinates.Visible = ready,ready,ready,ready
+        if ready then
+            summary.Text = string.format("%.2f × %.2f studs\n%d segments • %.2f studs total path",
+                plan.width,plan.height,plan.segments,plan.length)
+            showStroke(0)
+        else
+            summary.Text = reason
+            redraw()
+        end
+    end
+    F.connect(preview:GetPropertyChangedSignal("AbsoluteSize"),redraw)
+    generate()
+end
+
+for _, name in ipairs({"Automation","Visuals"}) do
     heading(name,name)
     card(name,"No features configured","Features for this category will appear when they are specified.",82)
 end
@@ -1443,21 +1635,27 @@ F.watchLogs()
 -- The client only reports observed changes; server acceptance remains authoritative.
 do
     local operation
-    local panel = frame(UI.root,"Wood action prompt","card",size(1,-24,0,135),off(12,10))
-    panel.Visible, panel.Active, panel.ZIndex = false, true, 10
+    local panel = frame(UI.root,"Wood action prompt","card",size(1,-24,0,0),off(12,10))
+    panel.Visible, panel.Active, panel.ZIndex, panel.AutomaticSize = false, true, 10, Enum.AutomaticSize.Y
     corner(panel,9); border(panel,"accent")
-    make("UISizeConstraint",{MaxSize = Vector2.new(340,135)},panel)
-    local title = label(panel,"",14,"accent",size(1,-24,0,21),off(12,8),true)
-    local prompt = label(panel,"",12,"text",size(1,-24,0,50),off(12,32))
-    prompt.TextWrapped, prompt.TextTruncate, prompt.TextYAlignment = true, Enum.TextTruncate.None, Enum.TextYAlignment.Top
-    local confirm = button(panel,"Confirm",off(100,34),off(12,91),function()
-        if operation and operation.stage == "confirm" then operation.confirmed = true end
-    end,"selected")
-    confirm.Name = "Confirm wood selection"
-    local cancel = button(panel,"Cancel",off(90,34),off(120,91),function()
+    make("UISizeConstraint",{MaxSize = Vector2.new(240,1000)},panel)
+    make("UIPadding",{PaddingTop=UDim.new(0,8),PaddingBottom=UDim.new(0,8),
+        PaddingLeft=UDim.new(0,8),PaddingRight=UDim.new(0,8)},panel)
+    make("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)},panel)
+    local header = frame(panel,"Wood action header",nil,size(1,0,0,32))
+    header.LayoutOrder = 1
+    local title = label(header,"",14,"accent",size(1,-80,1,0),nil,true)
+    local cancel = button(header,"Cancel",off(72,32),size(1,-72,0,0),function()
         if operation then operation.cancelled = true end
     end)
     cancel.Name = "Cancel wood action"
+    local prompt = label(panel,"",12,"text",size(1,0,0,0))
+    prompt.LayoutOrder, prompt.AutomaticSize = 2, Enum.AutomaticSize.Y
+    prompt.TextWrapped, prompt.TextTruncate, prompt.TextYAlignment = true, Enum.TextTruncate.None, Enum.TextYAlignment.Top
+    local confirm = button(panel,"Confirm",size(1,0,0,32),nil,function()
+        if operation and operation.stage == "confirm" then operation.confirmed = true end
+    end,"selected")
+    confirm.Name, confirm.LayoutOrder, confirm.Visible = "Confirm wood selection", 3, false
     local mills = {Sawmill=true,Sawmill2=true,Sawmill3=true,Sawmill4=true,Sawmill4L=true}
 
     local function setStage(op, stage, message)
@@ -1599,8 +1797,8 @@ do
         oldCleanup()
     end
 
-    -- A new log must initially be near the targeted section and retain its ID.
-    -- Keep tracking the section while it moves and allow a matched log to move away.
+    -- A new log must be near the targeted section and retain its section ID.
+    -- This avoids taking an unrelated log produced by another cut nearby.
     local function cut(op, model, section, height)
         local event = model.Parent and model:FindFirstChild("CutEvent")
         if not event or section.part.Parent ~= model then return nil,"The selected section is no longer available." end
@@ -1620,7 +1818,6 @@ do
         local deadline, nextSwing = os.clock()+20, 0
         local found, ambiguous
         while active(op) and os.clock() < deadline do
-            if section.part.Parent == model then position = section.part.Position end
             local match, matches = nil, 0
             for _, candidate in ipairs(candidates) do
                 if candidate:IsA("Model") and candidate.Parent == op.logs then
@@ -1629,7 +1826,7 @@ do
                     if owner and owner:IsA("ObjectValue") and owner.Value == player and class
                         and class:IsA("StringValue") and class.Value == species.Value and sections then
                         for _, piece in ipairs(sections) do
-                            if piece.id == section.id and (candidate == found or (piece.part.Position-position).Magnitude <= 30) then
+                            if piece.id == section.id and (piece.part.Position-position).Magnitude <= 30 then
                                 match, matches = candidate, matches+1; break
                             end
                         end
@@ -1662,6 +1859,7 @@ do
         if not sections or #sections == 0 then return nil,"Wood sections or their IDs are missing." end
         if selection.extra then
             op.step = "Cutting standing tree"
+            prompt.Text = "Cutting the standing tree…"
             local felled, reason = cut(op,initial,sections[1],.3)
             if not felled then return nil,reason end
             initial = felled
@@ -1681,18 +1879,29 @@ do
                 -- Cutting the base of a non-root section separates its branch.
                 local target = pieces[2]
                 op.step = "Separating section " .. tostring(target.id)
-                prompt.Text = op.step .. "…"
+                prompt.Text = op.step .. "…\n" .. tostring(op.splits or 0) .. " cut(s) complete."
                 local branch, reason = cut(op,model,target,0)
                 if not branch then return nil,reason end
-                task.wait(.5)
+                -- Replication can finish while the new log is being confirmed.
+                -- Only wait for the remainder when it has not updated yet.
+                local deadline, remainder, targetAttached = os.clock()+.5
+                repeat
+                    remainder = model.Parent and woodSections(model)
+                    targetAttached = false
+                    if remainder then
+                        for _, remaining in ipairs(remainder) do
+                            if remaining.id == target.id then targetAttached = true; break end
+                        end
+                    end
+                    if remainder and #remainder < #pieces and not targetAttached then break end
+                    if not active(op) or os.clock() >= deadline then break end
+                    task.wait(math.min(.1, math.max(0, deadline-os.clock())))
+                until false
                 if not active(op) then return nil,"cancelled" end
-                local remainder = model.Parent and woodSections(model)
                 if not remainder or #remainder >= #pieces then
                     return nil,"A new log appeared, but the selected tree did not update."
                 end
-                for _, remaining in ipairs(remainder) do
-                    if remaining.id == target.id then return nil,"The targeted section is still attached to the original tree." end
-                end
+                if targetAttached then return nil,"The targeted section is still attached to the original tree." end
                 op.splits = (op.splits or 0)+1
                 seen[model] = nil
                 queue[#queue+1], queue[#queue+2] = model, branch
@@ -1802,10 +2011,7 @@ do
                 if not model.Parent or not inlet.Parent then break end
                 task.wait(.1)
             end
-            if op.outputConnection then
-                op.outputConnection:Disconnect()
-                op.outputConnection = nil
-            end
+            op.outputConnection:Disconnect(); op.outputConnection = nil
             if not active(op) then return nil,"cancelled" end
             if not model.Parent or not inlet.Parent then return nil,"The selected sawmill disappeared." end
             if not observed or log.Parent then
@@ -2025,7 +2231,7 @@ button(reset,"Reset to defaults",size(1,0,1,0),nil,function()
     search.Text = ""
     for _, node in pairs(pages) do
         node.list.CanvasPosition = Vector2.new(0,0)
-        node.flow.Padding = UDim.new(0,cfg.compact and 4 or 6)
+        node.flow.Padding = UDim.new(0,8)
     end
     F.retheme()
     F.layout()
