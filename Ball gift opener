@@ -1,0 +1,358 @@
+
+--[[
+    LT2 GIFT SCANNER
+    Standalone diagnostic script for Delta
+    Scans your own PlayerModels for gifts, boxes and balls.
+    Does NOT move, open, delete or modify anything.
+]]
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local LocalPlayer = Players.LocalPlayer
+
+if not LocalPlayer then
+    warn("LT2 Gift Scanner: Player not found.")
+    return
+end
+
+-- Remove an earlier copy of this scanner
+local GUI_NAME = "LT2GiftScanner"
+local oldGui
+
+pcall(function()
+    oldGui = (gethui and gethui()) or CoreGui
+    local old = oldGui:FindFirstChild(GUI_NAME)
+    if old then old:Destroy() end
+end)
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = GUI_NAME
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local parent
+pcall(function()
+    if gethui then
+        parent = gethui()
+    end
+end)
+
+if not parent then
+    parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+ScreenGui.Parent = parent
+
+-- Main window
+local Frame = Instance.new("Frame")
+Frame.Name = "Main"
+Frame.Size = UDim2.new(0, 330, 0, 430)
+Frame.Position = UDim2.new(0.5, -165, 0.5, -215)
+Frame.BackgroundColor3 = Color3.fromRGB(25, 29, 39)
+Frame.BorderSizePixel = 0
+Frame.Parent = ScreenGui
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 12)
+Corner.Parent = Frame
+
+local Stroke = Instance.new("UIStroke")
+Stroke.Color = Color3.fromRGB(70, 130, 220)
+Stroke.Thickness = 1.5
+Stroke.Parent = Frame
+
+-- Title
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -50, 0, 38)
+Title.Position = UDim2.new(0, 12, 0, 5)
+Title.BackgroundTransparency = 1
+Title.Text = "LT2 GIFT SCANNER"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 17
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Frame
+
+-- Close button
+local Close = Instance.new("TextButton")
+Close.Size = UDim2.new(0, 32, 0, 32)
+Close.Position = UDim2.new(1, -40, 0, 7)
+Close.BackgroundColor3 = Color3.fromRGB(180, 55, 55)
+Close.Text = "X"
+Close.TextColor3 = Color3.new(1, 1, 1)
+Close.TextSize = 16
+Close.Font = Enum.Font.GothamBold
+Close.Parent = Frame
+
+Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 8)
+
+-- Instructions
+local Info = Instance.new("TextLabel")
+Info.Size = UDim2.new(1, -20, 0, 38)
+Info.Position = UDim2.new(0, 10, 0, 43)
+Info.BackgroundTransparency = 1
+Info.Text = "Scan your plot to identify gift and boxed-ball names."
+Info.TextColor3 = Color3.fromRGB(190, 200, 215)
+Info.TextSize = 11
+Info.Font = Enum.Font.Gotham
+Info.TextWrapped = true
+Info.Parent = Frame
+
+-- Scan button
+local Scan = Instance.new("TextButton")
+Scan.Size = UDim2.new(0.5, -15, 0, 38)
+Scan.Position = UDim2.new(0, 10, 0, 85)
+Scan.BackgroundColor3 = Color3.fromRGB(40, 115, 205)
+Scan.Text = "SCAN MY PLOT"
+Scan.TextColor3 = Color3.new(1, 1, 1)
+Scan.TextSize = 13
+Scan.Font = Enum.Font.GothamBold
+Scan.Parent = Frame
+
+Instance.new("UICorner", Scan).CornerRadius = UDim.new(0, 8)
+
+-- Copy button
+local Copy = Instance.new("TextButton")
+Copy.Size = UDim2.new(0.5, -15, 0, 38)
+Copy.Position = UDim2.new(0.5, 5, 0, 85)
+Copy.BackgroundColor3 = Color3.fromRGB(45, 145, 95)
+Copy.Text = "COPY REPORT"
+Copy.TextColor3 = Color3.new(1, 1, 1)
+Copy.TextSize = 13
+Copy.Font = Enum.Font.GothamBold
+Copy.Parent = Frame
+
+Instance.new("UICorner", Copy).CornerRadius = UDim.new(0, 8)
+
+-- Results area
+local Results = Instance.new("ScrollingFrame")
+Results.Size = UDim2.new(1, -20, 1, -140)
+Results.Position = UDim2.new(0, 10, 0, 132)
+Results.BackgroundColor3 = Color3.fromRGB(17, 20, 28)
+Results.BorderSizePixel = 0
+Results.ScrollBarThickness = 5
+Results.CanvasSize = UDim2.new(0, 0, 0, 0)
+Results.Parent = Frame
+
+Instance.new("UICorner", Results).CornerRadius = UDim.new(0, 8)
+
+local Output = Instance.new("TextLabel")
+Output.Size = UDim2.new(1, -14, 0, 0)
+Output.Position = UDim2.new(0, 7, 0, 7)
+Output.BackgroundTransparency = 1
+Output.TextColor3 = Color3.fromRGB(220, 230, 245)
+Output.TextSize = 11
+Output.Font = Enum.Font.Code
+Output.TextXAlignment = Enum.TextXAlignment.Left
+Output.TextYAlignment = Enum.TextYAlignment.Top
+Output.TextWrapped = true
+Output.AutomaticSize = Enum.AutomaticSize.Y
+Output.Parent = Results
+
+local report = "Press SCAN MY PLOT to begin."
+Output.Text = report
+
+local function getValue(object, name)
+    local item = object:FindFirstChild(name)
+    if item and (item:IsA("StringValue") or item:IsA("IntValue")
+        or item:IsA("NumberValue") or item:IsA("BoolValue")) then
+        return tostring(item.Value)
+    end
+    if item and item:IsA("ObjectValue") then
+        return item.Value and item.Value.Name or "nil"
+    end
+    return "-"
+end
+
+local function containsTarget(text)
+    text = string.lower(text or "")
+    return string.find(text, "gift", 1, true)
+        or string.find(text, "ball", 1, true)
+        or string.find(text, "box", 1, true)
+        or string.find(text, "2015c", 1, true)
+end
+
+local function scanPlot()
+    local lines = {}
+    local folder = workspace:FindFirstChild("PlayerModels")
+
+    table.insert(lines, "LT2 GIFT SCANNER REPORT")
+    table.insert(lines, "Player: " .. LocalPlayer.Name)
+    table.insert(lines, "Time: " .. os.date("%Y-%m-%d %H:%M:%S"))
+    table.insert(lines, "--------------------------------")
+
+    if not folder then
+        table.insert(lines, "ERROR: workspace.PlayerModels was not found.")
+        return table.concat(lines, "\n")
+    end
+
+    local ownedCount = 0
+    local matchCount = 0
+    local total = 0
+
+    for _, model in ipairs(folder:GetChildren()) do
+        local owner = model:FindFirstChild("Owner")
+        local isMine = owner and owner:IsA("ObjectValue")
+            and owner.Value == LocalPlayer
+
+        if isMine then
+            ownedCount = ownedCount + 1
+
+            local itemName = getValue(model, "ItemName")
+            local itemType = getValue(model, "Type")
+            local purchasedName = getValue(model, "PurchasedBoxItemName")
+            local boxName = getValue(model, "BoxItemName")
+
+            local searchable = table.concat({
+                model.Name,
+                itemName,
+                itemType,
+                purchasedName,
+                boxName
+            }, " ")
+
+            if containsTarget(searchable) then
+                matchCount = matchCount + 1
+                total = total + 1
+
+                table.insert(lines, "")
+                table.insert(lines, "OBJECT #" .. total)
+                table.insert(lines, "Model name: " .. model.Name)
+                table.insert(lines, "Type: " .. itemType)
+                table.insert(lines, "ItemName: " .. itemName)
+                table.insert(lines, "PurchasedBoxItemName: " .. purchasedName)
+                table.insert(lines, "BoxItemName: " .. boxName)
+                table.insert(lines, "Full path: " .. model:GetFullName())
+
+                local main = model:FindFirstChild("Main")
+                if main then
+                    table.insert(lines, "Main class: " .. main.ClassName)
+                    if main:IsA("BasePart") then
+                        local p = main.Position
+                        table.insert(lines, string.format(
+                            "Position: %.1f, %.1f, %.1f", p.X, p.Y, p.Z
+                        ))
+                    end
+                else
+                    table.insert(lines, "Main: not found")
+                end
+
+                local bindable = model:FindFirstChildWhichIsA("BindableEvent", true)
+                table.insert(lines, "BindableEvent: " ..
+                    (bindable and bindable:GetFullName() or "not found"))
+
+                local childNames = {}
+                for _, child in ipairs(model:GetChildren()) do
+                    table.insert(childNames, child.Name .. " [" .. child.ClassName .. "]")
+                end
+                table.insert(lines, "Direct children: " ..
+                    (#childNames > 0 and table.concat(childNames, ", ") or "none"))
+
+                local descendantNames = {}
+                for _, child in ipairs(model:GetDescendants()) do
+                    if #descendantNames >= 35 then break end
+                    if child:IsA("ProximityPrompt") or child:IsA("ClickDetector")
+                        or child:IsA("BindableEvent") or child:IsA("RemoteEvent")
+                        or child:IsA("RemoteFunction") then
+                        table.insert(descendantNames,
+                            child:GetFullName() .. " [" .. child.ClassName .. "]")
+                    end
+                end
+
+                table.insert(lines, "Interaction objects: " ..
+                    (#descendantNames > 0 and table.concat(descendantNames, ", ")
+                    or "none found"))
+                table.insert(lines, "--------------------------------")
+            end
+        end
+    end
+
+    table.insert(lines, "")
+    table.insert(lines, "SCAN SUMMARY")
+    table.insert(lines, "Your owned models found: " .. ownedCount)
+    table.insert(lines, "Gift/box/ball matches: " .. matchCount)
+
+    if matchCount == 0 then
+        table.insert(lines, "")
+        table.insert(lines, "No matching objects found.")
+        table.insert(lines, "Make sure your gifts are placed on your plot.")
+    end
+
+    return table.concat(lines, "\n")
+end
+
+local function refreshDisplay()
+    Output.Text = report
+    task.wait()
+    Results.CanvasSize = UDim2.new(0, 0, 0, Output.AbsoluteSize.Y + 15)
+    Results.CanvasPosition = Vector2.new(0, 0)
+end
+
+Scan.MouseButton1Click:Connect(function()
+    Scan.Text = "SCANNING..."
+    report = scanPlot()
+    refreshDisplay()
+    Scan.Text = "SCAN MY PLOT"
+end)
+
+Copy.MouseButton1Click:Connect(function()
+    local copied = false
+
+    if setclipboard then
+        copied = pcall(setclipboard, report)
+    end
+
+    if copied then
+        Copy.Text = "COPIED!"
+    else
+        Copy.Text = "COPY UNAVAILABLE"
+    end
+
+    task.delay(2, function()
+        if Copy and Copy.Parent then
+            Copy.Text = "COPY REPORT"
+        end
+    end)
+end)
+
+Close.MouseButton1Click:Connect(function()
+    ScreenGui:Destroy()
+end)
+
+-- Allow dragging the window with touch or mouse
+local dragging = false
+local dragStart
+local startPosition
+
+Title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPosition = Frame.Position
+    end
+end)
+
+Title.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        if dragging and dragStart and startPosition then
+            local delta = input.Position - dragStart
+            Frame.Position = UDim2.new(
+                startPosition.X.Scale,
+                startPosition.X.Offset + delta.X,
+                startPosition.Y.Scale,
+                startPosition.Y.Offset + delta.Y
+            )
+        end
+    end
+end)
+
+game:GetService("UserInputService").InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+print("LT2 Gift Scanner loaded.")
