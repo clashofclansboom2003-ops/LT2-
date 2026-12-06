@@ -607,6 +607,7 @@ local function movementSlider(title, key, minimum, maximum)
         if pick.AbsoluteSize.X <= 0 then return end
         local ratio = math.clamp((position.X-pick.AbsolutePosition.X)/pick.AbsoluteSize.X,0,1)
         features.movement[key] = math.floor((minimum+ratio*(maximum-minimum))*10+.5)/10
+        features.movement.enabled[key] = true
         draw(false)
     end
     pick.InputBegan:Connect(function(input)
@@ -730,13 +731,8 @@ local function characterParts()
     local character = player.Character
     return character and character:FindFirstChildOfClass("Humanoid"), character and character:FindFirstChild("HumanoidRootPart")
 end
-features.movement = {walk = 16, jump = 7.2, flySpeed = 50, flying = false, saved = setmetatable({}, {__mode = "k"})}
-local function saveHumanoid(humanoid)
-    local saved = features.movement.saved
-    if not saved[humanoid] then
-        saved[humanoid] = {walk = humanoid.WalkSpeed, jump = humanoid.JumpHeight, usePower = humanoid.UseJumpPower}
-    end
-end
+features.movement = {walk = 16, jump = 7.2, flySpeed = 50, flying = false,
+    enabled = {}, saved = setmetatable({}, {__mode = "k"})}
 function F.stopFly()
     local movement = features.movement
     movement.flying = false
@@ -768,11 +764,18 @@ end
 local function updateMovement()
     local movement = features.movement
     local humanoid, root = characterParts()
-    if humanoid then
-        saveHumanoid(humanoid)
-        if humanoid.WalkSpeed ~= movement.walk then humanoid.WalkSpeed = movement.walk end
-        if humanoid.UseJumpPower then humanoid.UseJumpPower = false end
-        if humanoid.JumpHeight ~= movement.jump then humanoid.JumpHeight = movement.jump end
+    if humanoid and (movement.enabled.walk or movement.enabled.jump) then
+        local saved = movement.saved[humanoid] or {}
+        movement.saved[humanoid] = saved
+        if movement.enabled.walk then
+            if not saved.walk then saved.walk = {value = humanoid.WalkSpeed} end
+            if humanoid.WalkSpeed ~= movement.walk then humanoid.WalkSpeed = movement.walk end
+        end
+        if movement.enabled.jump then
+            if not saved.jump then saved.jump = {height = humanoid.JumpHeight, usePower = humanoid.UseJumpPower} end
+            if humanoid.UseJumpPower then humanoid.UseJumpPower = false end
+            if humanoid.JumpHeight ~= movement.jump then humanoid.JumpHeight = movement.jump end
+        end
     end
     if not movement.flying then return end
     if not humanoid or not root or not movement.velocity or movement.velocity.Parent ~= root
@@ -806,9 +809,11 @@ function F.cleanupFeatures()
     F.stopFly()
     for humanoid, values in pairs(features.movement.saved) do
         if humanoid.Parent then
-            humanoid.WalkSpeed = values.walk
-            humanoid.JumpHeight = values.jump
-            humanoid.UseJumpPower = values.usePower
+            if values.walk then humanoid.WalkSpeed = values.walk.value end
+            if values.jump then
+                humanoid.JumpHeight = values.jump.height
+                humanoid.UseJumpPower = values.jump.usePower
+            end
         end
     end
 end
@@ -1053,17 +1058,22 @@ function F.followLastAlert()
     F.startFollow(target)
 end
 
+-- A missing or unreadable owner is not evidence that a tree or log is available.
+local function allowedWood(model, standing)
+    local owner = model and model:FindFirstChild("Owner")
+    return owner and owner:IsA("ObjectValue") and
+        (owner.Value == player or (standing and owner.Value == nil)) or false
+end
 local function findTree(treeClass)
     local best, bestWood, bestVolume
     for _, region in ipairs(workspace:GetChildren()) do
         if region.Name == "TreeRegion" then
             for _, candidate in ipairs(region:GetChildren()) do
                 local class = candidate:FindFirstChild("TreeClass")
-                local owner = candidate:FindFirstChild("Owner")
                 local wood = candidate:FindFirstChild("WoodSection")
                 if candidate:IsA("Model") and class and class:IsA("StringValue") and class.Value == treeClass
                     and wood and wood:IsA("BasePart") and candidate:FindFirstChild("CutEvent")
-                    and (not owner or (owner:IsA("ObjectValue") and (owner.Value == nil or owner.Value == player))) then
+                    and allowedWood(candidate,true) then
                     local volume = 0
                     for _, part in ipairs(candidate:GetDescendants()) do
                         if part.Name == "WoodSection" and part:IsA("BasePart") then
@@ -1551,8 +1561,7 @@ function F.startTree(automatic)
                 step = "Cutting"
                 while active() and features.pendingCut == cut and not cut.log and os.clock() < deadline do
                     if axe.Parent ~= character then return failure("T12","The equipped axe became unavailable.") end
-                    local owner = tree:FindFirstChild("Owner")
-                    if owner and (not owner:IsA("ObjectValue") or (owner.Value and owner.Value ~= player)) then
+                    if tree.Parent and not allowedWood(tree,true) then
                         return failure("T13","The selected tree is no longer available.","Tree ownership changed")
                     end
                     local event = tree.Parent and tree:FindFirstChild("CutEvent")
@@ -1577,6 +1586,15 @@ function F.startTree(automatic)
             local function available()
                 return active() and log.model.Parent == features.logFolder and log.part.Parent == log.model
                     and log.owner.Parent == log.model and log.owner.Value == player
+            end
+            if automatic then
+                step = "Confirming log"
+                local confirmed, reason = F.confirmTreeLog(log.model, character, humanoid, root)
+                if not confirmed then
+                    if not active() then return end
+                    return failure("T19","Log move cancelled.",reason)
+                end
+                if not available() then return failure("T16","The log became unavailable before moving.") end
             end
             F.stopFly()
             step = "Moving log"
@@ -1688,7 +1706,8 @@ do
             if node:IsA("Model") and (standing or parent == logs) then
                 local species, event = node:FindFirstChild("TreeClass"), node:FindFirstChild("CutEvent")
                 local wood = node:FindFirstChild("WoodSection")
-                if species and species:IsA("StringValue") and species.Value ~= "" and event and wood and wood:IsA("BasePart") then
+                if species and species:IsA("StringValue") and species.Value ~= "" and event and wood and wood:IsA("BasePart")
+                    and allowedWood(node,standing) then
                     return node, standing, species.Value
                 end
                 return
@@ -1750,6 +1769,39 @@ do
         if not op.confirmed then return nil,"Selection timed out." end
         return op.selected
     end
+    -- A nearby object can be unrelated; keep it highlighted until the player checks it.
+    local function confirmObserved(op, candidate, message)
+        if not candidate or not candidate.Parent then return nil,"Candidate disappeared." end
+        op.confirmed = false
+        clearHighlight(op)
+        op.highlight = make("Highlight",{Adornee=candidate,FillTransparency=.8,OutlineColor=F.color("accent")},candidate)
+        setStage(op,"confirm",message)
+        local deadline = os.clock()+60
+        while active(op) and candidate.Parent and not op.confirmed and os.clock() < deadline do task.wait(.1) end
+        clearHighlight(op)
+        if not active(op) then return nil,"cancelled" end
+        if not candidate.Parent then return nil,"Candidate disappeared." end
+        if not op.confirmed then return nil,"Confirmation timed out." end
+        setStage(op,"working","Continuing…")
+        return true
+    end
+    function F.confirmTreeLog(candidate, character, humanoid, root)
+        local op = {character=character, humanoid=humanoid, root=root, step="Confirming log"}
+        operation = op
+        title.Text, panel.Visible = "Confirm tree log", true
+        F.show(false)
+        local ok, confirmed, reason = xpcall(function()
+            return confirmObserved(op,candidate,"Is the highlighted log from the tree you just cut? Confirm to move it, or Cancel.")
+        end,debug.traceback)
+        if operation == op then
+            clearHighlight(op)
+            operation = nil
+            panel.Visible = false
+            if S.alive then F.show(true) end
+        end
+        if not ok then error(confirmed) end
+        return confirmed, reason
+    end
     local function choose(position, processed)
         local op = operation
         if processed or not op or S.open or Input:GetFocusedTextBox() or S.pointer
@@ -1769,7 +1821,7 @@ do
             model, extra, name = sawmillModel(hit)
         end
         if not model then
-            prompt.Text = op.stage == "tree" and "Tap a standing tree or a cut tree with wood sections."
+            prompt.Text = op.stage == "tree" and "Tap a tree with a readable owner, or your own cut tree."
                 or "Tap a placed sawmill with a recognised input."
             return
         end
@@ -1797,9 +1849,10 @@ do
         oldCleanup()
     end
 
-    -- A new log must be near the targeted section and retain its section ID.
-    -- This avoids taking an unrelated log produced by another cut nearby.
+    -- Nearby IDs are only a candidate match; the player must verify the log.
     local function cut(op, model, section, height)
+        local standing = model.Parent and model.Parent.Name == "TreeRegion" and model.Parent.Parent == workspace
+        if not allowedWood(model,standing) then return nil,"Tree ownership is unavailable or changed." end
         local event = model.Parent and model:FindFirstChild("CutEvent")
         if not event or section.part.Parent ~= model then return nil,"The selected section is no longer available." end
         local species = model:FindFirstChild("TreeClass")
@@ -1840,6 +1893,10 @@ do
             else found, seenAt = nil, nil end
             if axe.Parent ~= op.character then break end
             if not found and model.Parent and section.part.Parent == model and event.Parent and os.clock() >= nextSwing then
+                if not allowedWood(model,standing) then
+                    connection:Disconnect(); op.logConnection = nil
+                    return nil,"Tree ownership is unavailable or changed."
+                end
                 started = true
                 op.proxy:FireServer(event,{tool=axe,faceVector=Vector3.new(1,0,0),height=height,
                     sectionId=section.id,hitPoints=damage,cooldown=cooldown,cuttingClass="Axe"})
@@ -1851,10 +1908,14 @@ do
         if not active(op) then return nil,"cancelled" end
         if ambiguous then return nil,"Several nearby logs matched the cut; selection is ambiguous." end
         if not found or not seenAt or os.clock()-seenAt < .5 then return nil,"No matching new log appeared within 20 seconds." end
+        local confirmed, reason = confirmObserved(op,found,"Is the highlighted log from the selected cut? Confirm to continue, or Cancel.")
+        if not confirmed then return nil,reason end
+        if found.Parent ~= op.logs or not allowedWood(found,false) then return nil,"Log ownership is unavailable or changed." end
         return found
     end
     local function dismember(op, selection)
         local initial = selection.model
+        if not allowedWood(initial,selection.extra) then return nil,"Tree ownership is unavailable or changed." end
         local sections = initial.Parent and woodSections(initial)
         if not sections or #sections == 0 then return nil,"Wood sections or their IDs are missing." end
         if selection.extra then
@@ -1869,6 +1930,7 @@ do
             if not active(op) then return nil,"cancelled" end
             local model = table.remove(queue,1)
             if not model.Parent then return nil,"A selected log disappeared during splitting." end
+            if not allowedWood(model,false) then return nil,"Log ownership is unavailable or changed." end
             if seen[model] then return nil,"The server returned the same log twice." end
             seen[model] = true
             local pieces = woodSections(model)
@@ -1919,6 +1981,7 @@ do
         for i, log in ipairs(logs) do
             if not active(op) then return nil,"cancelled" end
             if not model.Parent or not inlet.Parent or not log.Parent then return nil,"The sawmill or a log disappeared." end
+            if not allowedWood(log,false) then return nil,"Log ownership is unavailable or changed." end
             local section = log:FindFirstChild("WoodSection")
             if not section or not section:IsA("BasePart") then return nil,"A log no longer has a wood section." end
             local candidates, started = {}, false
@@ -1928,9 +1991,9 @@ do
             local function outputSeen()
                 for _, output in ipairs(candidates) do
                     local owner, wood = output:FindFirstChild("Owner"), output:FindFirstChild("WoodSection")
-                    if output.Parent == models and output:FindFirstChild("RecentlyCut") and owner
+                    if output:IsA("Model") and output.Parent == models and output:FindFirstChild("RecentlyCut") and owner
                         and owner:IsA("ObjectValue") and owner.Value == player and wood and wood:IsA("BasePart")
-                        and (wood.Position-inlet.Position).Magnitude <= 30 then return true end
+                        and (wood.Position-inlet.Position).Magnitude <= 30 then return output end
                 end
                 return false
             end
@@ -1940,7 +2003,7 @@ do
             op.root.CFrame = section.CFrame + Vector3.new(4,2,2)
             if ownership then ownership:FireServer(log); ownership:FireServer(section) end
             task.wait(.5)
-            local observed = false
+            local observed
             local originalLength = section.Size.Y
             local waitSeconds = math.clamp(15 + originalLength * .5,20,45)
             local function changedLog()
@@ -1972,8 +2035,10 @@ do
                 if attempt == 2 then prompt.Text = "Turning log " .. i .. "/" .. #logs .. "…" end
                 for _ = 1,attempt == 1 and 8 or 4 do
                     if not active(op) or not model.Parent or not inlet.Parent then break end
-                    if outputSeen() then observed = true; break end
+                    observed = outputSeen()
+                    if observed then break end
                     if not log.Parent or changedLog() then break end
+                    if not allowedWood(log,false) then return nil,"Log ownership is unavailable or changed." end
                     started = true
                     drag:FireServer(log)
                     local target = inlet.Name == "Particles" and inlet.Position or inlet.Position + Vector3.new(0,1,0)
@@ -1998,7 +2063,8 @@ do
                 local retryAt = os.clock()+5
                 while active(op) and model.Parent and inlet.Parent and log.Parent and not changedLog()
                     and os.clock() < retryAt do
-                    if outputSeen() then observed = true; break end
+                    observed = outputSeen()
+                    if observed then break end
                     task.wait(.1)
                 end
                 if observed or not active(op) or not model.Parent or not inlet.Parent
@@ -2006,7 +2072,7 @@ do
             end
             local deadline = os.clock()+waitSeconds
             while active(op) and os.clock() < deadline do
-                if not observed and outputSeen() then observed = true end
+                if not observed then observed = outputSeen() end
                 if observed and not log.Parent then break end
                 if not model.Parent or not inlet.Parent then break end
                 task.wait(.1)
@@ -2018,6 +2084,12 @@ do
                 local status = observed and "output seen but log still present"
                     or (log.Parent and "no output seen and log still present" or "log disappeared and no output seen")
                 return nil,"Log " .. i .. " of " .. #logs .. ": " .. status .. "."
+            end
+            local confirmed, reason = confirmObserved(op,observed,
+                "Is the highlighted output from log " .. i .. "/" .. #logs .. "? Confirm to continue, or Cancel.")
+            if not confirmed then return nil,reason end
+            if observed.Parent ~= models or not allowedWood(observed,false) then
+                return nil,"The observed output is no longer available or owned by you."
             end
         end
         return true
@@ -2062,7 +2134,7 @@ do
                 setStage(op,"working","Feeding logs into the sawmill…")
                 local done; done, reason = feed(op,pieces,sawmill)
                 if not done then return nil,reason end
-                return "Saw nearby output while feeding " .. #pieces .. " log(s). Check the results."
+                return "Confirmed nearby output for " .. #pieces .. " log(s). Check the results."
             end,debug.traceback)
             if not ok then
                 warn("[Evian Hub] Wood action:",result)
