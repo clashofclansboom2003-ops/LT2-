@@ -1,7 +1,7 @@
 
 --[[
     LT2 GAME STRUCTURE SCANNER
-    Version 2.0
+    Version 2.1
     Delta / iPad compatible
 
     READ-ONLY SCANNER
@@ -20,6 +20,7 @@
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
+local ContextActionService = game:GetService("ContextActionService")
 local CoreGui = game:GetService("CoreGui")
 
 local Player = Players.LocalPlayer
@@ -38,6 +39,13 @@ pcall(function()
         and Player.PlayerGui:FindFirstChild("LT2_GameStructureScanner")
 
     if old then old:Destroy() end
+end)
+
+pcall(function()
+    if gethui then
+        local old = gethui():FindFirstChild("LT2_GameStructureScanner")
+        if old then old:Destroy() end
+    end
 end)
 
 --==================================================
@@ -69,6 +77,7 @@ Main.Position = UDim2.new(0.5, -170, 0.5, -215)
 Main.BackgroundColor3 = Color3.fromRGB(24, 29, 40)
 Main.BorderSizePixel = 0
 Main.ClipsDescendants = true
+Main.Active = true
 Main.Parent = ScreenGui
 
 local MainCorner = Instance.new("UICorner")
@@ -146,6 +155,7 @@ local Header = Instance.new("Frame")
 Header.Size = UDim2.new(1, 0, 0, 36)
 Header.BackgroundColor3 = Color3.fromRGB(39, 53, 76)
 Header.BorderSizePixel = 0
+Header.Active = true
 Header.Parent = Main
 
 local Title = makeLabel(
@@ -265,12 +275,35 @@ for index, data in ipairs(buttonData) do
 end
 
 --==================================================
+-- COPY / CLEAR BUTTONS
+-- MOVED INTO VISIBLE AREA
+--==================================================
+
+local CopyButton = makeButton(
+    Body,
+    "COPY RESULTS",
+    UDim2.fromOffset(9, 160),
+    UDim2.new(0.5, -7, 0, 27),
+    Color3.fromRGB(45, 135, 100),
+    10
+)
+
+local ClearButton = makeButton(
+    Body,
+    "CLEAR RESULTS",
+    UDim2.new(0.5, 1, 0, 160),
+    UDim2.new(0.5, -10, 0, 27),
+    Color3.fromRGB(85, 90, 105),
+    10
+)
+
+--==================================================
 -- RESULTS AREA
 --==================================================
 
 local Results = Instance.new("ScrollingFrame")
-Results.Position = UDim2.fromOffset(9, 160)
-Results.Size = UDim2.new(1, -18, 1, -208)
+Results.Position = UDim2.fromOffset(9, 192)
+Results.Size = UDim2.new(1, -18, 1, -205)
 Results.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
 Results.BorderSizePixel = 0
 Results.ScrollBarThickness = 5
@@ -295,24 +328,6 @@ Output.TextXAlignment = Enum.TextXAlignment.Left
 Output.TextYAlignment = Enum.TextYAlignment.Top
 Output.TextWrapped = true
 Output.Parent = Results
-
-local CopyButton = makeButton(
-    Body,
-    "COPY RESULTS",
-    UDim2.fromOffset(9, 395),
-    UDim2.new(0.5, -7, 0, 28),
-    Color3.fromRGB(45, 135, 100),
-    10
-)
-
-local ClearButton = makeButton(
-    Body,
-    "CLEAR RESULTS",
-    UDim2.new(0.5, 1, 0, 395),
-    UDim2.new(0.5, -10, 0, 28),
-    Color3.fromRGB(85, 90, 105),
-    10
-)
 
 --==================================================
 -- SCAN DATA
@@ -453,7 +468,6 @@ local function makeReport(mode, objects)
     for _, object in ipairs(objects) do
         local value = safeValue(object)
         local attributes = getAttributes(object)
-        local path = safePath(object)
 
         local key = object.ClassName .. "|" ..
             object.Name .. "|" .. value .. "|" .. attributes
@@ -771,16 +785,35 @@ MinButton.MouseButton1Click:Connect(function()
 end)
 
 CloseButton.MouseButton1Click:Connect(function()
+    pcall(function()
+        ContextActionService:UnbindAction("LT2ScannerBlockCamera")
+    end)
+
     ScreenGui:Destroy()
 end)
 
 --==================================================
 -- MOBILE DRAGGING
+-- SINKS TOUCH INPUT WHILE DRAGGING
 --==================================================
 
 local dragging = false
 local dragStart
 local startPosition
+
+local DRAG_ACTION = "LT2ScannerBlockCamera"
+
+local function stopDragging()
+    dragging = false
+
+    pcall(function()
+        ContextActionService:UnbindAction(DRAG_ACTION)
+    end)
+end
+
+local function sinkCameraTouch()
+    return Enum.ContextActionResult.Sink
+end
 
 Header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -790,9 +823,19 @@ Header.InputBegan:Connect(function(input)
         dragStart = input.Position
         startPosition = Main.Position
 
+        if input.UserInputType == Enum.UserInputType.Touch then
+            ContextActionService:BindActionAtPriority(
+                DRAG_ACTION,
+                sinkCameraTouch,
+                false,
+                3000,
+                Enum.UserInputType.Touch
+            )
+        end
+
         input.Changed:Connect(function()
             if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
+                stopDragging()
             end
         end)
     end
@@ -815,4 +858,11 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-print("LT2 Game Structure Scanner loaded successfully.")
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        stopDragging()
+    end
+end)
+
+print("LT2 Game Structure Scanner v2.1 loaded successfully.")
