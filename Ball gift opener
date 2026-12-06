@@ -1,358 +1,493 @@
 
 --[[
-    LT2 GIFT SCANNER
-    Standalone diagnostic script for Delta
-    Scans your own PlayerModels for gifts, boxes and balls.
-    Does NOT move, open, delete or modify anything.
+    LT2 INTERNAL ITEM SCANNER
+    Standalone | Delta | Mobile friendly
+
+    Scans client-accessible game objects.
+    Does not interact with or modify game items.
 ]]
 
 local Players = game:GetService("Players")
-local CoreGui = game:GetService("CoreGui")
-local LocalPlayer = Players.LocalPlayer
+local UserInputService = game:GetService("UserInputService")
 
-if not LocalPlayer then
-    warn("LT2 Gift Scanner: Player not found.")
-    return
-end
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
 
--- Remove an earlier copy of this scanner
-local GUI_NAME = "LT2GiftScanner"
-local oldGui
-
+-- Remove an older copy
 pcall(function()
-    oldGui = (gethui and gethui()) or CoreGui
-    local old = oldGui:FindFirstChild(GUI_NAME)
+    local old = game:GetService("CoreGui"):FindFirstChild("LT2_InternalScanner")
     if old then old:Destroy() end
 end)
 
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = GUI_NAME
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function()
+    local old = PlayerGui:FindFirstChild("LT2_InternalScanner")
+    if old then old:Destroy() end
+end)
 
-local parent
+-- GUI parent
+local guiParent
+
 pcall(function()
     if gethui then
-        parent = gethui()
+        guiParent = gethui()
     end
 end)
 
-if not parent then
-    parent = LocalPlayer:WaitForChild("PlayerGui")
+if not guiParent then
+    guiParent = game:GetService("CoreGui")
 end
 
-ScreenGui.Parent = parent
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "LT2_InternalScanner"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = guiParent
 
--- Main window
-local Frame = Instance.new("Frame")
-Frame.Name = "Main"
-Frame.Size = UDim2.new(0, 330, 0, 430)
-Frame.Position = UDim2.new(0.5, -165, 0.5, -215)
-Frame.BackgroundColor3 = Color3.fromRGB(25, 29, 39)
-Frame.BorderSizePixel = 0
-Frame.Parent = ScreenGui
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.fromOffset(320, 360)
+Main.Position = UDim2.new(0.5, -160, 0.5, -180)
+Main.BackgroundColor3 = Color3.fromRGB(25, 29, 39)
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Main.Parent = ScreenGui
 
-local Corner = Instance.new("UICorner")
-Corner.CornerRadius = UDim.new(0, 12)
-Corner.Parent = Frame
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 9)
+MainCorner.Parent = Main
 
-local Stroke = Instance.new("UIStroke")
-Stroke.Color = Color3.fromRGB(70, 130, 220)
-Stroke.Thickness = 1.5
-Stroke.Parent = Frame
+local Scale = Instance.new("UIScale")
+Scale.Parent = Main
 
--- Title
+local function updateScale()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+
+    local viewport = camera.ViewportSize
+    local scaleX = (viewport.X - 20) / 320
+    local scaleY = (viewport.Y - 20) / 360
+
+    Scale.Scale = math.clamp(math.min(scaleX, scaleY, 1), 0.65, 1)
+end
+
+updateScale()
+
+if workspace.CurrentCamera then
+    workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+end
+
+-- Header
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 36)
+Header.BackgroundColor3 = Color3.fromRGB(37, 48, 68)
+Header.BorderSizePixel = 0
+Header.Parent = Main
+
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -50, 0, 38)
-Title.Position = UDim2.new(0, 12, 0, 5)
+Title.Size = UDim2.new(1, -85, 1, 0)
+Title.Position = UDim2.fromOffset(10, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "LT2 GIFT SCANNER"
-Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-Title.TextSize = 17
+Title.Text = "LT2  |  INTERNAL SCANNER"
+Title.TextColor3 = Color3.fromRGB(235, 240, 255)
+Title.TextSize = 13
 Title.Font = Enum.Font.GothamBold
 Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = Frame
+Title.Parent = Header
 
--- Close button
-local Close = Instance.new("TextButton")
-Close.Size = UDim2.new(0, 32, 0, 32)
-Close.Position = UDim2.new(1, -40, 0, 7)
-Close.BackgroundColor3 = Color3.fromRGB(180, 55, 55)
-Close.Text = "X"
-Close.TextColor3 = Color3.new(1, 1, 1)
-Close.TextSize = 16
-Close.Font = Enum.Font.GothamBold
-Close.Parent = Frame
+local function makeButton(parent, text, position, size, colour)
+    local button = Instance.new("TextButton")
+    button.Text = text
+    button.Position = position
+    button.Size = size
+    button.BackgroundColor3 = colour
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.TextSize = 12
+    button.Font = Enum.Font.GothamBold
+    button.BorderSizePixel = 0
+    button.AutoButtonColor = true
+    button.Parent = parent
 
-Instance.new("UICorner", Close).CornerRadius = UDim.new(0, 8)
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 5)
+    corner.Parent = button
 
--- Instructions
-local Info = Instance.new("TextLabel")
-Info.Size = UDim2.new(1, -20, 0, 38)
-Info.Position = UDim2.new(0, 10, 0, 43)
-Info.BackgroundTransparency = 1
-Info.Text = "Scan your plot to identify gift and boxed-ball names."
-Info.TextColor3 = Color3.fromRGB(190, 200, 215)
-Info.TextSize = 11
-Info.Font = Enum.Font.Gotham
-Info.TextWrapped = true
-Info.Parent = Frame
+    return button
+end
 
--- Scan button
-local Scan = Instance.new("TextButton")
-Scan.Size = UDim2.new(0.5, -15, 0, 38)
-Scan.Position = UDim2.new(0, 10, 0, 85)
-Scan.BackgroundColor3 = Color3.fromRGB(40, 115, 205)
-Scan.Text = "SCAN MY PLOT"
-Scan.TextColor3 = Color3.new(1, 1, 1)
-Scan.TextSize = 13
-Scan.Font = Enum.Font.GothamBold
-Scan.Parent = Frame
+local MinButton = makeButton(
+    Header, "–",
+    UDim2.new(1, -65, 0, 5),
+    UDim2.fromOffset(27, 26),
+    Color3.fromRGB(65, 75, 95)
+)
 
-Instance.new("UICorner", Scan).CornerRadius = UDim.new(0, 8)
+local CloseButton = makeButton(
+    Header, "X",
+    UDim2.new(1, -33, 0, 5),
+    UDim2.fromOffset(27, 26),
+    Color3.fromRGB(160, 55, 65)
+)
 
--- Copy button
-local Copy = Instance.new("TextButton")
-Copy.Size = UDim2.new(0.5, -15, 0, 38)
-Copy.Position = UDim2.new(0.5, 5, 0, 85)
-Copy.BackgroundColor3 = Color3.fromRGB(45, 145, 95)
-Copy.Text = "COPY REPORT"
-Copy.TextColor3 = Color3.new(1, 1, 1)
-Copy.TextSize = 13
-Copy.Font = Enum.Font.GothamBold
-Copy.Parent = Frame
+-- Main content
+local Body = Instance.new("Frame")
+Body.Position = UDim2.fromOffset(0, 36)
+Body.Size = UDim2.new(1, 0, 1, -36)
+Body.BackgroundTransparency = 1
+Body.Parent = Main
 
-Instance.new("UICorner", Copy).CornerRadius = UDim.new(0, 8)
+local SearchBox = Instance.new("TextBox")
+SearchBox.Position = UDim2.fromOffset(10, 7)
+SearchBox.Size = UDim2.new(1, -20, 0, 32)
+SearchBox.BackgroundColor3 = Color3.fromRGB(42, 48, 62)
+SearchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+SearchBox.PlaceholderColor3 = Color3.fromRGB(155, 165, 180)
+SearchBox.PlaceholderText = "Enter an item name..."
+SearchBox.Text = "2026CGift_White"
+SearchBox.TextSize = 12
+SearchBox.Font = Enum.Font.Gotham
+SearchBox.ClearTextOnFocus = false
+SearchBox.BorderSizePixel = 0
+SearchBox.Parent = Body
 
--- Results area
+local SearchCorner = Instance.new("UICorner")
+SearchCorner.CornerRadius = UDim.new(0, 5)
+SearchCorner.Parent = SearchBox
+
+local ScanButton = makeButton(
+    Body, "SCAN",
+    UDim2.fromOffset(10, 45),
+    UDim2.new(0.34, -9, 0, 30),
+    Color3.fromRGB(45, 115, 190)
+)
+
+local CopyButton = makeButton(
+    Body, "COPY",
+    UDim2.new(0.34, 1, 0, 45),
+    UDim2.new(0.33, -6, 0, 30),
+    Color3.fromRGB(45, 135, 100)
+)
+
+local ClearButton = makeButton(
+    Body, "CLEAR",
+    UDim2.new(0.67, 1, 0, 45),
+    UDim2.new(0.33, -11, 0, 30),
+    Color3.fromRGB(90, 95, 110)
+)
+
+local Status = Instance.new("TextLabel")
+Status.Position = UDim2.fromOffset(10, 80)
+Status.Size = UDim2.new(1, -20, 0, 22)
+Status.BackgroundTransparency = 1
+Status.Text = "Ready to scan."
+Status.TextColor3 = Color3.fromRGB(180, 195, 215)
+Status.TextSize = 11
+Status.Font = Enum.Font.Gotham
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.Parent = Body
+
 local Results = Instance.new("ScrollingFrame")
-Results.Size = UDim2.new(1, -20, 1, -140)
-Results.Position = UDim2.new(0, 10, 0, 132)
-Results.BackgroundColor3 = Color3.fromRGB(17, 20, 28)
+Results.Position = UDim2.fromOffset(10, 105)
+Results.Size = UDim2.new(1, -20, 1, -115)
+Results.BackgroundColor3 = Color3.fromRGB(17, 21, 29)
 Results.BorderSizePixel = 0
 Results.ScrollBarThickness = 5
 Results.CanvasSize = UDim2.new(0, 0, 0, 0)
-Results.Parent = Frame
+Results.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Results.Parent = Body
 
-Instance.new("UICorner", Results).CornerRadius = UDim.new(0, 8)
+local ResultsCorner = Instance.new("UICorner")
+ResultsCorner.CornerRadius = UDim.new(0, 5)
+ResultsCorner.Parent = Results
 
 local Output = Instance.new("TextLabel")
+Output.Position = UDim2.fromOffset(7, 7)
 Output.Size = UDim2.new(1, -14, 0, 0)
-Output.Position = UDim2.new(0, 7, 0, 7)
+Output.AutomaticSize = Enum.AutomaticSize.Y
 Output.BackgroundTransparency = 1
-Output.TextColor3 = Color3.fromRGB(220, 230, 245)
+Output.Text = "Search results will appear here."
+Output.TextColor3 = Color3.fromRGB(215, 225, 240)
 Output.TextSize = 11
 Output.Font = Enum.Font.Code
 Output.TextXAlignment = Enum.TextXAlignment.Left
 Output.TextYAlignment = Enum.TextYAlignment.Top
 Output.TextWrapped = true
-Output.AutomaticSize = Enum.AutomaticSize.Y
 Output.Parent = Results
 
-local report = "Press SCAN MY PLOT to begin."
-Output.Text = report
+local lastReport = ""
+local scanning = false
 
-local function getValue(object, name)
-    local item = object:FindFirstChild(name)
-    if item and (item:IsA("StringValue") or item:IsA("IntValue")
-        or item:IsA("NumberValue") or item:IsA("BoolValue")) then
-        return tostring(item.Value)
+local function getPath(object)
+    local success, path = pcall(function()
+        return object:GetFullName()
+    end)
+
+    if success then
+        return path
     end
-    if item and item:IsA("ObjectValue") then
-        return item.Value and item.Value.Name or "nil"
-    end
-    return "-"
+
+    return object.Name
 end
 
-local function containsTarget(text)
-    text = string.lower(text or "")
-    return string.find(text, "gift", 1, true)
-        or string.find(text, "ball", 1, true)
-        or string.find(text, "box", 1, true)
-        or string.find(text, "2015c", 1, true)
-end
+local function getObjectText(object)
+    local pieces = {}
 
-local function scanPlot()
-    local lines = {}
-    local folder = workspace:FindFirstChild("PlayerModels")
+    table.insert(pieces, object.Name)
 
-    table.insert(lines, "LT2 GIFT SCANNER REPORT")
-    table.insert(lines, "Player: " .. LocalPlayer.Name)
-    table.insert(lines, "Time: " .. os.date("%Y-%m-%d %H:%M:%S"))
-    table.insert(lines, "--------------------------------")
+    if object:IsA("ValueBase") then
+        local success, value = pcall(function()
+            return object.Value
+        end)
 
-    if not folder then
-        table.insert(lines, "ERROR: workspace.PlayerModels was not found.")
-        return table.concat(lines, "\n")
-    end
-
-    local ownedCount = 0
-    local matchCount = 0
-    local total = 0
-
-    for _, model in ipairs(folder:GetChildren()) do
-        local owner = model:FindFirstChild("Owner")
-        local isMine = owner and owner:IsA("ObjectValue")
-            and owner.Value == LocalPlayer
-
-        if isMine then
-            ownedCount = ownedCount + 1
-
-            local itemName = getValue(model, "ItemName")
-            local itemType = getValue(model, "Type")
-            local purchasedName = getValue(model, "PurchasedBoxItemName")
-            local boxName = getValue(model, "BoxItemName")
-
-            local searchable = table.concat({
-                model.Name,
-                itemName,
-                itemType,
-                purchasedName,
-                boxName
-            }, " ")
-
-            if containsTarget(searchable) then
-                matchCount = matchCount + 1
-                total = total + 1
-
-                table.insert(lines, "")
-                table.insert(lines, "OBJECT #" .. total)
-                table.insert(lines, "Model name: " .. model.Name)
-                table.insert(lines, "Type: " .. itemType)
-                table.insert(lines, "ItemName: " .. itemName)
-                table.insert(lines, "PurchasedBoxItemName: " .. purchasedName)
-                table.insert(lines, "BoxItemName: " .. boxName)
-                table.insert(lines, "Full path: " .. model:GetFullName())
-
-                local main = model:FindFirstChild("Main")
-                if main then
-                    table.insert(lines, "Main class: " .. main.ClassName)
-                    if main:IsA("BasePart") then
-                        local p = main.Position
-                        table.insert(lines, string.format(
-                            "Position: %.1f, %.1f, %.1f", p.X, p.Y, p.Z
-                        ))
-                    end
-                else
-                    table.insert(lines, "Main: not found")
-                end
-
-                local bindable = model:FindFirstChildWhichIsA("BindableEvent", true)
-                table.insert(lines, "BindableEvent: " ..
-                    (bindable and bindable:GetFullName() or "not found"))
-
-                local childNames = {}
-                for _, child in ipairs(model:GetChildren()) do
-                    table.insert(childNames, child.Name .. " [" .. child.ClassName .. "]")
-                end
-                table.insert(lines, "Direct children: " ..
-                    (#childNames > 0 and table.concat(childNames, ", ") or "none"))
-
-                local descendantNames = {}
-                for _, child in ipairs(model:GetDescendants()) do
-                    if #descendantNames >= 35 then break end
-                    if child:IsA("ProximityPrompt") or child:IsA("ClickDetector")
-                        or child:IsA("BindableEvent") or child:IsA("RemoteEvent")
-                        or child:IsA("RemoteFunction") then
-                        table.insert(descendantNames,
-                            child:GetFullName() .. " [" .. child.ClassName .. "]")
-                    end
-                end
-
-                table.insert(lines, "Interaction objects: " ..
-                    (#descendantNames > 0 and table.concat(descendantNames, ", ")
-                    or "none found"))
-                table.insert(lines, "--------------------------------")
-            end
+        if success and type(value) == "string" then
+            table.insert(pieces, value)
         end
     end
 
-    table.insert(lines, "")
-    table.insert(lines, "SCAN SUMMARY")
-    table.insert(lines, "Your owned models found: " .. ownedCount)
-    table.insert(lines, "Gift/box/ball matches: " .. matchCount)
+    local success, attributes = pcall(function()
+        return object:GetAttributes()
+    end)
 
-    if matchCount == 0 then
-        table.insert(lines, "")
-        table.insert(lines, "No matching objects found.")
-        table.insert(lines, "Make sure your gifts are placed on your plot.")
+    if success then
+        for name, value in pairs(attributes) do
+            table.insert(pieces, tostring(name))
+            table.insert(pieces, tostring(value))
+        end
     end
 
-    return table.concat(lines, "\n")
+    return table.concat(pieces, " ")
 end
 
-local function refreshDisplay()
-    Output.Text = report
-    task.wait()
-    Results.CanvasSize = UDim2.new(0, 0, 0, Output.AbsoluteSize.Y + 15)
-    Results.CanvasPosition = Vector2.new(0, 0)
+local function scan()
+    if scanning then return end
+
+    local query = string.lower(SearchBox.Text)
+    if query == "" then
+        Status.Text = "Enter an item name first."
+        return
+    end
+
+    scanning = true
+    ScanButton.Text = "SCANNING"
+    Status.Text = "Searching accessible game objects..."
+    Output.Text = "Please wait..."
+    lastReport = ""
+
+    task.spawn(function()
+        local success, objects = pcall(function()
+            return game:GetDescendants()
+        end)
+
+        if not success then
+            Status.Text = "Could not read game objects."
+            scanning = false
+            ScanButton.Text = "SCAN"
+            return
+        end
+
+        local exactMatches = {}
+        local relatedMatches = {}
+
+        local relatedWords = {
+            "2026",
+            "gift",
+            "box",
+            "white",
+            "ball"
+        }
+
+        local total = #objects
+
+        for index, object in ipairs(objects) do
+            local searchable = string.lower(getObjectText(object))
+
+            if string.find(searchable, query, 1, true) then
+                table.insert(exactMatches, object)
+            else
+                for _, word in ipairs(relatedWords) do
+                    if string.find(searchable, word, 1, true) then
+                        table.insert(relatedMatches, object)
+                        break
+                    end
+                end
+            end
+
+            if index % 500 == 0 then
+                Status.Text = "Scanning " .. index .. " / " .. total
+                task.wait()
+            end
+        end
+
+        local lines = {}
+
+        table.insert(lines, "LT2 INTERNAL ITEM SCAN")
+        table.insert(lines, "Search: " .. SearchBox.Text)
+        table.insert(lines, "Objects checked: " .. total)
+        table.insert(lines, "")
+
+        table.insert(lines, "========== EXACT MATCHES ==========")
+        table.insert(lines, "Count: " .. #exactMatches)
+        table.insert(lines, "")
+
+        local exactLimit = math.min(#exactMatches, 80)
+
+        for index = 1, exactLimit do
+            local object = exactMatches[index]
+
+            table.insert(lines, "[" .. index .. "] " .. object.ClassName)
+            table.insert(lines, "Name: " .. object.Name)
+            table.insert(lines, "Path: " .. getPath(object))
+
+            if object:IsA("ValueBase") then
+                local valueSuccess, value = pcall(function()
+                    return object.Value
+                end)
+
+                if valueSuccess then
+                    table.insert(lines, "Value: " .. tostring(value))
+                end
+            end
+
+            table.insert(lines, "")
+        end
+
+        if #exactMatches > exactLimit then
+            table.insert(lines, "More exact matches were found but not displayed.")
+        end
+
+        table.insert(lines, "")
+        table.insert(lines, "========== RELATED CANDIDATES ==========")
+        table.insert(lines, "Count: " .. #relatedMatches)
+        table.insert(lines, "")
+
+        local relatedLimit = math.min(#relatedMatches, 80)
+
+        for index = 1, relatedLimit do
+            local object = relatedMatches[index]
+
+            table.insert(lines, "[" .. index .. "] " .. object.ClassName)
+            table.insert(lines, "Name: " .. object.Name)
+            table.insert(lines, "Path: " .. getPath(object))
+
+            if object:IsA("ValueBase") then
+                local valueSuccess, value = pcall(function()
+                    return object.Value
+                end)
+
+                if valueSuccess then
+                    table.insert(lines, "Value: " .. tostring(value))
+                end
+            end
+
+            table.insert(lines, "")
+        end
+
+        if #relatedMatches > relatedLimit then
+            table.insert(lines, "More related matches were found but not displayed.")
+        end
+
+        lastReport = table.concat(lines, "\n")
+        Output.Text = lastReport
+
+        Status.Text =
+            "Finished | " .. #exactMatches ..
+            " exact | " .. #relatedMatches .. " related"
+
+        scanning = false
+        ScanButton.Text = "SCAN"
+    end)
 end
 
-Scan.MouseButton1Click:Connect(function()
-    Scan.Text = "SCANNING..."
-    report = scanPlot()
-    refreshDisplay()
-    Scan.Text = "SCAN MY PLOT"
-end)
+ScanButton.MouseButton1Click:Connect(scan)
 
-Copy.MouseButton1Click:Connect(function()
+CopyButton.MouseButton1Click:Connect(function()
+    if lastReport == "" then
+        Status.Text = "Scan something before copying."
+        return
+    end
+
     local copied = false
 
     if setclipboard then
-        copied = pcall(setclipboard, report)
+        copied = pcall(function()
+            setclipboard(lastReport)
+        end)
     end
 
-    if copied then
-        Copy.Text = "COPIED!"
-    else
-        Copy.Text = "COPY UNAVAILABLE"
+    if not copied and toclipboard then
+        copied = pcall(function()
+            toclipboard(lastReport)
+        end)
     end
 
-    task.delay(2, function()
-        if Copy and Copy.Parent then
-            Copy.Text = "COPY REPORT"
-        end
-    end)
+    Status.Text = copied and "Results copied!" or "Clipboard not supported."
 end)
 
-Close.MouseButton1Click:Connect(function()
+ClearButton.MouseButton1Click:Connect(function()
+    lastReport = ""
+    Output.Text = "Search results will appear here."
+    Status.Text = "Results cleared."
+end)
+
+-- Minimise / restore
+local minimized = false
+
+MinButton.MouseButton1Click:Connect(function()
+    minimized = not minimized
+
+    if minimized then
+        Body.Visible = false
+        Main.Size = UDim2.fromOffset(320, 36)
+        MinButton.Text = "+"
+    else
+        Body.Visible = true
+        Main.Size = UDim2.fromOffset(320, 360)
+        MinButton.Text = "–"
+    end
+
+    updateScale()
+end)
+
+CloseButton.MouseButton1Click:Connect(function()
     ScreenGui:Destroy()
 end)
 
--- Allow dragging the window with touch or mouse
+-- Touch and mouse dragging
 local dragging = false
+local dragInput
 local dragStart
 local startPosition
 
-Title.InputBegan:Connect(function(input)
+Header.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
+
         dragging = true
         dragStart = input.Position
-        startPosition = Frame.Position
+        startPosition = Main.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
     end
 end)
 
-Title.InputChanged:Connect(function(input)
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging then return end
+
     if input.UserInputType == Enum.UserInputType.MouseMovement
         or input.UserInputType == Enum.UserInputType.Touch then
-        if dragging and dragStart and startPosition then
-            local delta = input.Position - dragStart
-            Frame.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
-        end
+
+        local delta = input.Position - dragStart
+
+        Main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
     end
 end)
 
-game:GetService("UserInputService").InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-    end
-end)
-
-print("LT2 Gift Scanner loaded.")
+print("LT2 Internal Item Scanner loaded.")
