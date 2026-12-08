@@ -969,6 +969,51 @@ local function applyFlySpeed(value)
 	PlayerControlValues.FlySpeed = value
 end
 
+-- JumpRequest works with both the keyboard and the mobile jump button. Roblox
+-- can fire it several times for one press, so space out accepted requests.
+local JUMP_REQUEST_INTERVAL = 0.25
+local lastJumpRequestAt = -math.huge
+local lastJumpCharacter = nil
+local infiniteJumpConn = UserInputService.JumpRequest:Connect(function()
+	if not PlayerControlValues.InfiniteJump or flyEnabled then
+		return
+	end
+
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not rootPart or humanoid.Health <= 0 or humanoid.Sit
+		or humanoid.PlatformStand or not humanoid:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+		return
+	end
+
+	if character ~= lastJumpCharacter then
+		lastJumpCharacter = character
+		lastJumpRequestAt = -math.huge
+	end
+
+	local now = os.clock()
+	if now - lastJumpRequestAt < JUMP_REQUEST_INTERVAL then
+		return
+	end
+	lastJumpRequestAt = now
+
+	-- Leave the first jump to Roblox's normal controls.
+	if humanoid.FloorMaterial ~= Enum.Material.Air then
+		return
+	end
+
+	local jumpSpeed = humanoid.UseJumpPower and humanoid.JumpPower
+		or math.sqrt(2 * math.max(0, workspace.Gravity) * math.max(0, humanoid.JumpHeight))
+	if jumpSpeed <= 0 then
+		return
+	end
+
+	local velocity = rootPart.AssemblyLinearVelocity
+	humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	rootPart.AssemblyLinearVelocity = Vector3.new(velocity.X, jumpSpeed, velocity.Z)
+end)
+
 local function onCharacterAdded(character)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not characterAddedConn then
@@ -987,6 +1032,7 @@ end
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
+	infiniteJumpConn:Disconnect()
 	flyEnabled = false
 	flyGeneration += 1
 	stopFlightLoop()
