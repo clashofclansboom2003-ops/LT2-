@@ -103,6 +103,63 @@ local gui = create("ScreenGui", {
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
 
+-- One shared pair of global input listeners handles all active drag controls.
+-- Individual controls register only while the user is actively dragging.
+local activeInputHandlers = {}
+
+local function registerInputHandler(onChanged, onEnded)
+	local handler = {
+		onChanged = onChanged,
+		onEnded = onEnded,
+	}
+
+	table.insert(activeInputHandlers, handler)
+
+	local registered = true
+
+	return function()
+		if not registered then
+			return
+		end
+
+		registered = false
+
+		for index = #activeInputHandlers, 1, -1 do
+			if activeInputHandlers[index] == handler then
+				table.remove(activeInputHandlers, index)
+				break
+			end
+		end
+	end
+end
+
+local inputChangedConnection = UserInputService.InputChanged:Connect(function(input)
+	for index = #activeInputHandlers, 1, -1 do
+		local handler = activeInputHandlers[index]
+
+		if handler.onChanged then
+			handler.onChanged(input)
+		end
+	end
+end)
+
+local inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
+	for index = #activeInputHandlers, 1, -1 do
+		local handler = activeInputHandlers[index]
+
+		if handler.onEnded then
+			handler.onEnded(input)
+		end
+	end
+end)
+
+-- Disconnect the global listeners if this GUI is destroyed or the script is rerun.
+gui.Destroying:Connect(function()
+	table.clear(activeInputHandlers)
+	inputChangedConnection:Disconnect()
+	inputEndedConnection:Disconnect()
+end)
+
 local holder = create("Frame", {
 	Name = "Holder",
 	AnchorPoint = Vector2.new(0.5, 0.5),
@@ -202,6 +259,7 @@ local function makeDraggable(target, handle)
 	local state = {moved = false}
 	local dragging = false
 	local dragInput, startPointer, startPosition, startAbsolute, targetSize
+	local unregisterInputHandler
 
 	handle.Active = true
 
@@ -219,54 +277,58 @@ local function makeDraggable(target, handle)
 		startAbsolute = target.AbsolutePosition
 		targetSize = target.AbsoluteSize
 
+		unregisterInputHandler = registerInputHandler(function(changedInput)
+			if not dragging then
+				return
+			end
+
+			local isMouseDrag = dragInput.UserInputType == Enum.UserInputType.MouseButton1
+				and changedInput.UserInputType == Enum.UserInputType.MouseMovement
+			local isTouchDrag = dragInput.UserInputType == Enum.UserInputType.Touch
+				and changedInput == dragInput
+
+			if not (isMouseDrag or isTouchDrag) then
+				return
+			end
+
+			local delta = changedInput.Position - startPointer
+
+			if not state.moved and delta.Magnitude < DRAG_THRESHOLD then
+				return
+			end
+
+			state.moved = true
+
+			-- Keep the dragged object from being lost off the screen
+			local screen = gui.AbsoluteSize
+			local wantedX = startAbsolute.X + delta.X
+			local wantedY = startAbsolute.Y + delta.Y
+
+			wantedX = math.clamp(wantedX, KEEP_ON_SCREEN - targetSize.X, screen.X - KEEP_ON_SCREEN)
+			wantedY = math.clamp(wantedY, KEEP_ON_SCREEN - targetSize.Y, screen.Y - KEEP_ON_SCREEN)
+
+			local moveX = wantedX - startAbsolute.X
+			local moveY = wantedY - startAbsolute.Y
+
+			target.Position = UDim2.new(
+				startPosition.X.Scale,
+				startPosition.X.Offset + moveX,
+				startPosition.Y.Scale,
+				startPosition.Y.Offset + moveY
+			)
+		end)
+
 		input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then
 				dragging = false
+
+				if unregisterInputHandler then
+					unregisterInputHandler()
+					unregisterInputHandler = nil
+				end
 			end
 		end)
 	end)
-
-	UserInputService.InputChanged:Connect(function(input)
-		if not dragging then
-			return
-		end
-
-		local isMouseDrag = dragInput.UserInputType == Enum.UserInputType.MouseButton1
-			and input.UserInputType == Enum.UserInputType.MouseMovement
-		local isTouchDrag = dragInput.UserInputType == Enum.UserInputType.Touch
-			and input == dragInput
-
-		if not (isMouseDrag or isTouchDrag) then
-			return
-		end
-
-		local delta = input.Position - startPointer
-
-		if not state.moved and delta.Magnitude < DRAG_THRESHOLD then
-			return
-		end
-
-		state.moved = true
-
-		-- Keep the dragged object from being lost off the screen
-		local screen = gui.AbsoluteSize
-		local wantedX = startAbsolute.X + delta.X
-		local wantedY = startAbsolute.Y + delta.Y
-
-		wantedX = math.clamp(wantedX, KEEP_ON_SCREEN - targetSize.X, screen.X - KEEP_ON_SCREEN)
-		wantedY = math.clamp(wantedY, KEEP_ON_SCREEN - targetSize.Y, screen.Y - KEEP_ON_SCREEN)
-
-		local moveX = wantedX - startAbsolute.X
-		local moveY = wantedY - startAbsolute.Y
-
-		target.Position = UDim2.new(
-			startPosition.X.Scale,
-			startPosition.X.Offset + moveX,
-			startPosition.Y.Scale,
-			startPosition.Y.Offset + moveY
-		)
-	end)
-
 	return state
 end
 
@@ -618,6 +680,39 @@ local PlayerControlValues = {
 	HardDragger = false,
 }
 
+-- Walkspeed is the first live Player feature.
+-- It applies to the local character and is reapplied after respawning.
+local localPlayer = Players.LocalPlayer
+
+local function applyWalkspeed(value)
+	local character = localPlayer.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.WalkSpeed = value
+	end
+end
+
+local function applyWalkspeedToCharacter(character)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if humanoid and character == localPlayer.Character then
+		humanoid.WalkSpeed = PlayerControlValues.Walkspeed
+	end
+end
+
+local playerCharacterAddedConnection = localPlayer.CharacterAdded:Connect(applyWalkspeedToCharacter)
+
+gui.Destroying:Connect(function()
+	playerCharacterAddedConnection:Disconnect()
+end)
+
+if localPlayer.Character then
+	applyWalkspeed(PlayerControlValues.Walkspeed)
+end
+
 local playerPage = pages.Player
 
 local playerScroll = create("ScrollingFrame", {
@@ -715,7 +810,7 @@ end
 ---------------------------------------------------------------- Player sliders
 -- Name + value on one line, a full-width slider underneath (easy to drag with a thumb)
 
-local function createPlayerSlider(parent, title, key, minimum, maximum, default, y, store)
+local function createPlayerSlider(parent, title, key, minimum, maximum, default, y, store, onChanged)
 	store = store or PlayerControlValues -- other tabs can pass their own table
 
 	label(parent, {
@@ -794,6 +889,10 @@ local function createPlayerSlider(parent, title, key, minimum, maximum, default,
 		store[key] = value
 		valueLabel.Text = tostring(value)
 
+		if onChanged then
+			onChanged(value)
+		end
+
 		local percentage = (value - minimum) / (maximum - minimum)
 
 		fill.Size = UDim2.new(percentage, 0, 1, 0)
@@ -817,32 +916,34 @@ local function createPlayerSlider(parent, title, key, minimum, maximum, default,
 
 	local dragging = false
 
+	local unregisterInputHandler
+
 	track.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch then
 
 			dragging = true
 			updateFromInput(input)
-		end
-	end)
 
-	UserInputService.InputChanged:Connect(function(input)
-		if not dragging then
-			return
-		end
+			unregisterInputHandler = registerInputHandler(function(changedInput)
+				if dragging and (
+					changedInput.UserInputType == Enum.UserInputType.MouseMovement
+					or changedInput.UserInputType == Enum.UserInputType.Touch
+				) then
+					updateFromInput(changedInput)
+				end
+			end, function(endedInput)
+				if endedInput.UserInputType == Enum.UserInputType.MouseButton1
+					or endedInput.UserInputType == Enum.UserInputType.Touch then
 
-		if input.UserInputType == Enum.UserInputType.MouseMovement
-			or input.UserInputType == Enum.UserInputType.Touch then
+					dragging = false
 
-			updateFromInput(input)
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
-
-			dragging = false
+					if unregisterInputHandler then
+						unregisterInputHandler()
+						unregisterInputHandler = nil
+					end
+				end
+			end)
 		end
 	end)
 
@@ -926,7 +1027,7 @@ end
 -- Left column: sliders (same total height as the two right-hand cards)
 local movementSection = playerSection(leftColumn, "Movement", 174, 1)
 
-createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34)
+createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34, nil, applyWalkspeed)
 createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81)
 createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128)
 
@@ -2856,32 +2957,34 @@ local function buildVehiclesPage()
 
 	local draggingSpeed = false
 
+	local unregisterSpeedHandler
+
 	track.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
 			or input.UserInputType == Enum.UserInputType.Touch then
 
 			draggingSpeed = true
 			updateSpeedFromInput(input)
-		end
-	end)
 
-	UserInputService.InputChanged:Connect(function(input)
-		if not draggingSpeed then
-			return
-		end
+			unregisterSpeedHandler = registerInputHandler(function(changedInput)
+				if draggingSpeed and (
+					changedInput.UserInputType == Enum.UserInputType.MouseMovement
+					or changedInput.UserInputType == Enum.UserInputType.Touch
+				) then
+					updateSpeedFromInput(changedInput)
+				end
+			end, function(endedInput)
+				if endedInput.UserInputType == Enum.UserInputType.MouseButton1
+					or endedInput.UserInputType == Enum.UserInputType.Touch then
 
-		if input.UserInputType == Enum.UserInputType.MouseMovement
-			or input.UserInputType == Enum.UserInputType.Touch then
+					draggingSpeed = false
 
-			updateSpeedFromInput(input)
-		end
-	end)
-
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
-
-			draggingSpeed = false
+					if unregisterSpeedHandler then
+						unregisterSpeedHandler()
+						unregisterSpeedHandler = nil
+					end
+				end
+			end)
 		end
 	end)
 
@@ -4602,26 +4705,34 @@ local function buildSettingsPage()
 	-- Drag area for the colour picker (mouse + touch)
 	local function makeDragArea(area, onInput)
 		local dragging = false
+		local unregisterInputHandler
 
 		area.InputBegan:Connect(function(input)
 			if input.UserInputType == Enum.UserInputType.MouseButton1
 				or input.UserInputType == Enum.UserInputType.Touch then
+
 				dragging = true
 				onInput(input)
-			end
-		end)
 
-		UserInputService.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-				or input.UserInputType == Enum.UserInputType.Touch) then
-				onInput(input)
-			end
-		end)
+				unregisterInputHandler = registerInputHandler(function(changedInput)
+					if dragging and (
+						changedInput.UserInputType == Enum.UserInputType.MouseMovement
+						or changedInput.UserInputType == Enum.UserInputType.Touch
+					) then
+						onInput(changedInput)
+					end
+				end, function(endedInput)
+					if endedInput.UserInputType == Enum.UserInputType.MouseButton1
+						or endedInput.UserInputType == Enum.UserInputType.Touch then
 
-		UserInputService.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch then
-				dragging = false
+						dragging = false
+
+						if unregisterInputHandler then
+							unregisterInputHandler()
+							unregisterInputHandler = nil
+						end
+					end
+				end)
 			end
 		end)
 	end
