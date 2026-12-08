@@ -1044,6 +1044,13 @@ local function bindDisableSits(humanoid)
 			or not humanoid.Parent or humanoid.Parent ~= localPlayer.Character then
 			return
 		end
+		-- A real seat attaches the character. Use the normal jump exit
+		-- when possible, and reserve the sit reset for scripted sitting.
+		if humanoid.SeatPart and not humanoid.PlatformStand
+			and humanoid:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+			return
+		end
 		if humanoid.Sit then
 			humanoid.Sit = false
 		end
@@ -1077,12 +1084,17 @@ local function bindDisableSits(humanoid)
 end
 
 local function applyDisableSits(enabled)
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not enabled then
 		unbindDisableSits()
+		-- Recover this character even if an older hub build left seating disabled.
+		if humanoid and not humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+		end
 		return
 	end
-	local character = localPlayer.Character
-	bindDisableSits(character and character:FindFirstChildOfClass("Humanoid"))
+	bindDisableSits(humanoid)
 end
 
 local function onCharacterAdded(character)
