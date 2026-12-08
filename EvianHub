@@ -14,8 +14,6 @@ if old then old:Destroy() end
 
 ---------------------------------------------------------------- Settings
 
--- The window is designed small (landscape phone friendly) and only ever
--- scales DOWN on tiny screens, so text stays readable.
 local WIDTH, HEIGHT = 540, 300
 local PILL_W, PILL_H = 88, 40
 local PILL_MARGIN = 10
@@ -28,7 +26,6 @@ local LINE = Color3.fromHex("#2A2D34")
 local WHITE = Color3.new(1, 1, 1)
 local GREY = Color3.fromHex("#8B909A")
 
--- Layout positions inside the window
 local HEADER_H = 46
 local TAB_Y, TAB_H = 49, 38
 local LINE_Y = 91
@@ -104,8 +101,6 @@ local gui = create("ScreenGui", {
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
 
--- One shared pair of global input listeners handles all active drag controls.
--- Individual controls register only while the user is actively dragging.
 local activeInputHandlers = {}
 
 local function registerInputHandler(onChanged, onEnded)
@@ -154,7 +149,6 @@ local inputEndedConnection = UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- Disconnect the global listeners if this GUI is destroyed or the script is rerun.
 gui.Destroying:Connect(function()
 	table.clear(activeInputHandlers)
 	inputChangedConnection:Disconnect()
@@ -171,7 +165,6 @@ local holder = create("Frame", {
 
 local uiScale = create("UIScale", {}, holder)
 
--- Soft glow
 local function borderLayer(thickness, transparency)
 	local layer = create("Frame", {
 		Size = UDim2.fromScale(1, 1),
@@ -214,10 +207,9 @@ gradient(border, 90)
 
 ---------------------------------------------------------------- Auto resize
 
-local fitScale = 1 -- makes the window fit the screen (never bigger than 1)
-local openAmount = 1 -- 0 = hidden, 1 = shown (animated by the EVIAN HUB pill)
-
-local layoutScale = 1 -- 1 = Standard layout, smaller = Compact (set by Settings > Layout Mode)
+local fitScale = 1
+local openAmount = 1
+local layoutScale = 1
 
 local function applyScale()
 	uiScale.Scale = fitScale * openAmount * layoutScale
@@ -230,9 +222,6 @@ local function fitToScreen()
 		return
 	end
 
-	-- Leave room on both sides for the floating pill buttons
-	-- (the pills keep their real size, so this space is taken off the screen
-	-- BEFORE working out the window scale)
 	local sideRoom = (PILL_W + PILL_MARGIN + 4) * 2
 
 	fitScale = math.min(
@@ -248,19 +237,13 @@ gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitToScreen)
 fitToScreen()
 
 ---------------------------------------------------------------- Dragging
--- Drag handles are real GuiObjects with Active = true, so Roblox treats the touch
--- as "used by the UI" and the camera does not turn while you drag.
--- makeDraggable returns a table whose .moved is true if the last press turned into a
--- drag (so a drag doesn't also count as a tap).
 
-local DRAG_THRESHOLD = 8 -- pixels you must move before it counts as a drag
-local KEEP_ON_SCREEN = 40 -- always leave at least this much visible
+local DRAG_THRESHOLD = 8
+local KEEP_ON_SCREEN = 40
 
-local function makeDraggable(target, handle)
+local function makeDraggable(target, handle, thresholdOverride)
+	local threshold = thresholdOverride or DRAG_THRESHOLD
 	local state = {moved = false}
-	local dragging = false
-	local dragInput, startPointer, startPosition, startAbsolute, targetSize
-	local unregisterInputHandler
 
 	handle.Active = true
 
@@ -270,13 +253,29 @@ local function makeDraggable(target, handle)
 			return
 		end
 
-		dragging = true
+		local dragInput = input
+		local dragging = true
+		local startPointer = input.Position
+		local startPosition = target.Position
+		local startAbsolute = target.AbsolutePosition
+		local targetSize = target.AbsoluteSize
+
 		state.moved = false
-		dragInput = input
-		startPointer = input.Position
-		startPosition = target.Position
-		startAbsolute = target.AbsolutePosition
-		targetSize = target.AbsoluteSize
+
+		local unregisterInputHandler
+
+		local function stopDragging()
+			if not dragging then
+				return
+			end
+
+			dragging = false
+
+			if unregisterInputHandler then
+				unregisterInputHandler()
+				unregisterInputHandler = nil
+			end
+		end
 
 		unregisterInputHandler = registerInputHandler(function(changedInput)
 			if not dragging then
@@ -294,13 +293,12 @@ local function makeDraggable(target, handle)
 
 			local delta = changedInput.Position - startPointer
 
-			if not state.moved and delta.Magnitude < DRAG_THRESHOLD then
+			if not state.moved and delta.Magnitude < threshold then
 				return
 			end
 
 			state.moved = true
 
-			-- Keep the dragged object from being lost off the screen
 			local screen = gui.AbsoluteSize
 			local wantedX = startAbsolute.X + delta.X
 			local wantedY = startAbsolute.Y + delta.Y
@@ -317,23 +315,22 @@ local function makeDraggable(target, handle)
 				startPosition.Y.Scale,
 				startPosition.Y.Offset + moveY
 			)
+		end, function(endedInput)
+			if endedInput == dragInput then
+				stopDragging()
+			end
 		end)
 
 		input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-
-				if unregisterInputHandler then
-					unregisterInputHandler()
-					unregisterInputHandler = nil
-				end
+				stopDragging()
 			end
 		end)
 	end)
+
 	return state
 end
 
--- The main window is dragged by its header (behind the logo, title and buttons)
 local dragHandle = create("TextButton", {
 	Name = "DragHandle",
 	Position = UDim2.fromOffset(0, 0),
@@ -347,7 +344,6 @@ makeDraggable(holder, dragHandle)
 
 ---------------------------------------------------------------- Header
 
--- Diamond logo
 local diamond = box(window, 32, 24, 24, 24, WHITE, 4, 45)
 gradient(diamond, 45)
 
@@ -356,7 +352,6 @@ box(window, 32, 24, 13, 13, CHARCOAL, 2, 45)
 local core = box(window, 32, 24, 5, 5, WHITE, 1, 45)
 gradient(core, 45)
 
--- Divider beside the logo
 box(window, 62, 24, 2, 28, GREY)
 
 label(window, {
@@ -401,7 +396,6 @@ end
 local settingsButton = iconButton("Settings", WIDTH - 60)
 local minimizeButton = iconButton("Minimize", WIDTH - 22)
 
--- Gear icon
 for angle = 0, 135, 45 do
 	box(settingsButton, 16, 16, 3, 15, WHITE, 1, angle)
 end
@@ -409,7 +403,6 @@ end
 box(settingsButton, 16, 16, 10, 10, WHITE, 5)
 box(settingsButton, 16, 16, 4, 4, PANEL, 2)
 
--- Minimize icon
 box(minimizeButton, 16, 16, 12, 2, WHITE, 1)
 
 ---------------------------------------------------------------- Tab icons
@@ -446,39 +439,31 @@ local function makeIcon(parent, kind)
 	if kind == "Home" then
 		solid(6, 5, 7, 7, nil, 45)
 		solid(6, 8, 9, 7, 1)
-
 	elseif kind == "Player" then
 		solid(6, 3, 5, 5, 3)
 		solid(6, 9, 10, 5, 3)
-
 	elseif kind == "Visuals" then
 		outline(6, 6, 11, 7, 4)
 		solid(6, 6, 3, 3, 2)
-
 	elseif kind == "Wood" then
 		outline(6, 6, 10, 10, 5)
 		outline(6, 6, 4, 4, 2)
-
 	elseif kind == "Building" then
 		solid(3, 9, 5, 5, 1)
 		solid(9, 9, 5, 5, 1)
 		solid(6, 3, 5, 5, 1)
-
 	elseif kind == "Vehicles" then
 		solid(6, 5, 12, 5, 2)
 		solid(3, 9, 3, 3, 2)
 		solid(9, 9, 3, 3, 2)
-
 	elseif kind == "Automation" then
 		outline(6, 6, 10, 10, 5)
 		solid(6, 6, 4, 4, nil, 45)
-
 	elseif kind == "Utilities" then
 		solid(3, 3, 5, 5, 1)
 		solid(9, 3, 5, 5, 1)
 		solid(3, 9, 5, 5, 1)
 		solid(9, 9, 5, 5, 1)
-
 	elseif kind == "Settings" then
 		solid(6, 3, 12, 2, 1)
 		solid(6, 9, 12, 2, 1)
@@ -511,11 +496,8 @@ local TAB_NAMES = {
 	"Settings"
 }
 
--- 9 tabs share the full width. Each tab shows its icon with the name underneath.
 local TAB_GAP = 3
 local TAB_W = math.floor((WIDTH - 16 - TAB_GAP * (#TAB_NAMES - 1)) / #TAB_NAMES)
-
--- Use the biggest label size that still fits the longest tab name
 local TAB_TEXT_SIZE = 10
 
 while TAB_TEXT_SIZE > 7 do
@@ -553,7 +535,6 @@ local pageArea = create("Frame", {
 	BackgroundTransparency = 1,
 }, window)
 
--- Glowing line under the tabs
 for _, layer in ipairs({
 	{5, 0.85},
 	{2, 0}
@@ -661,10 +642,6 @@ settingsButton.Activated:Connect(function()
 end)
 
 ---------------------------------------------------------------- Player page
--- Two columns so everything fits on a landscape phone without scrolling:
---   left  = Movement sliders
---   right = Movement Toggles + Tools
--- If you add more controls later, the page scrolls automatically.
 
 local PlayerControlValues = {
 	Walkspeed = 16,
@@ -684,46 +661,41 @@ local characterAddedConn = nil
 
 local flyEnabled = false
 local flyRenderConn = nil
-local flyStateAddedConn = nil
+local flyAttachment = nil
+local flyLinearVelocity = nil
 
-local function getCharacterParts()
-	local character = localPlayer.Character
-	if not character then
-		return nil, nil
-	end
-
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not rootPart then
-		return character, nil
-	end
-
-	return character, rootPart, humanoid
-end
-
-local function stopFlightLoop()
+local function cleanupFlight()
 	if flyRenderConn then
 		flyRenderConn:Disconnect()
 		flyRenderConn = nil
 	end
 
-	if flyStateAddedConn then
-		flyStateAddedConn:Disconnect()
-		flyStateAddedConn = nil
+	if flyLinearVelocity then
+		flyLinearVelocity:Destroy()
+		flyLinearVelocity = nil
 	end
 
-	local _, rootPart, humanoid = getCharacterParts()
+	if flyAttachment then
+		flyAttachment:Destroy()
+		flyAttachment = nil
+	end
+
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+
 	if humanoid then
 		humanoid.PlatformStand = false
 	end
+
 	if rootPart then
 		rootPart.AssemblyLinearVelocity = Vector3.zero
 		rootPart.AssemblyAngularVelocity = Vector3.zero
 	end
 end
 
-local function startFlightLoop()
-	stopFlightLoop()
+local function startFlight()
+	cleanupFlight()
 
 	local character = localPlayer.Character
 	if not character then
@@ -736,13 +708,19 @@ local function startFlightLoop()
 		return
 	end
 
-	humanoid.PlatformStand = true
+	flyAttachment = create("Attachment", {
+		Name = "EvianFlyAttachment",
+	}, rootPart)
 
-	flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
-		if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
-			humanoid.PlatformStand = true
-		end
-	end)
+	flyLinearVelocity = create("LinearVelocity", {
+		Name = "EvianFlyVelocity",
+		Attachment0 = flyAttachment,
+		VelocityConstraintMode = Enum.VelocityConstraintMode.Vector,
+		RelativeTo = Enum.ActuatorRelativeTo.World,
+		ForceLimitMode = Enum.ForceLimitMode.Magnitude,
+		MaxForce = 1e6,
+		VectorVelocity = Vector3.zero,
+	}, rootPart)
 
 	flyRenderConn = RunService.RenderStepped:Connect(function()
 		if not flyEnabled then
@@ -757,7 +735,7 @@ local function startFlightLoop()
 		local hum = currentChar:FindFirstChildOfClass("Humanoid")
 		local hrp = currentChar:FindFirstChild("HumanoidRootPart")
 		local camera = workspace.CurrentCamera
-		if not hum or not hrp or not camera then
+		if not hum or not hrp or not camera or not flyLinearVelocity then
 			return
 		end
 
@@ -766,13 +744,14 @@ local function startFlightLoop()
 		local speed = PlayerControlValues.FlySpeed or 50
 		local moveVec = Vector3.zero
 
-		-- Touch/mobile movement uses Humanoid.MoveDirection projected onto camera axes
 		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
 			if hum.MoveDirection.Magnitude > 0.01 then
 				local camLook = camera.CFrame.LookVector
 				local camRight = camera.CFrame.RightVector
-				local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
-				local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
+				local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
+				local flatRight = Vector3.new(camRight.X, 0, camRight.Z)
+				local forwardAmt = flatLook.Magnitude > 0.001 and hum.MoveDirection:Dot(flatLook.Unit) or 0
+				local rightAmt = flatRight.Magnitude > 0.001 and hum.MoveDirection:Dot(flatRight.Unit) or 0
 				moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
 			end
 		else
@@ -820,7 +799,7 @@ local function startFlightLoop()
 			hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatLook.Unit)
 		end
 
-		hrp.AssemblyLinearVelocity = moveVec * speed
+		flyLinearVelocity.VectorVelocity = moveVec * speed
 		hrp.AssemblyAngularVelocity = Vector3.zero
 	end)
 end
@@ -828,9 +807,9 @@ end
 local function setFlyState(active)
 	flyEnabled = active
 	if flyEnabled then
-		task.spawn(startFlightLoop)
+		task.spawn(startFlight)
 	else
-		stopFlightLoop()
+		cleanupFlight()
 	end
 end
 
@@ -883,14 +862,14 @@ local function onCharacterAdded(character)
 	end
 
 	if flyEnabled then
-		task.spawn(startFlightLoop)
+		task.spawn(startFlight)
 	end
 end
 
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
-	stopFlightLoop()
+	cleanupFlight()
 	if activeWalkspeedConn then
 		activeWalkspeedConn:Disconnect()
 		activeWalkspeedConn = nil
@@ -1000,10 +979,9 @@ local function playerSection(column, title, height, order)
 end
 
 ---------------------------------------------------------------- Player sliders
--- Name + value on one line, a full-width slider underneath (easy to drag with a thumb)
 
 local function createPlayerSlider(parent, title, key, minimum, maximum, default, y, store, onChanged)
-	store = store or PlayerControlValues -- other tabs can pass their own table
+	store = store or PlayerControlValues
 
 	label(parent, {
 		Position = UDim2.fromOffset(12, y),
@@ -1107,7 +1085,6 @@ local function createPlayerSlider(parent, title, key, minimum, maximum, default,
 	end
 
 	local dragging = false
-
 	local unregisterInputHandler
 
 	track.InputBegan:Connect(function(input)
@@ -1216,14 +1193,12 @@ end
 
 ---------------------------------------------------------------- Build Player sections
 
--- Left column: sliders (same total height as the two right-hand cards)
 local movementSection = playerSection(leftColumn, "Movement", 174, 1)
 
 createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34, nil, applyWalkspeed)
 createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81, nil, applyFlySpeed)
 createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128)
 
--- Right column: toggles
 local movementToggleSection = playerSection(rightColumn, "Movement Toggles", 84, 1)
 
 createPlayerToggle(movementToggleSection, "Infinite Jump", "InfiniteJump", false, 28)
@@ -1235,9 +1210,6 @@ createPlayerToggle(toolsSection, "BTools", "BTools", false, 28)
 createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54)
 
 ---------------------------------------------------------------- Visuals page
--- INTERFACE ONLY: these toggles change how the switches look and update
--- VisualValues. They do not change any game lighting, water, boulders, etc.
--- Put your own game logic inside onVisualChanged below.
 
 local VisualValues = {
 	AlwaysDay = false,
@@ -1253,11 +1225,8 @@ local VisualValues = {
 	LongWire = false,
 }
 
-local visualToggles = {} -- key -> {paint = function}
+local visualToggles = {}
 
--- Called every time a Visuals toggle changes. Add your game logic here later.
--- key   = e.g. "AlwaysDay", "RemoveFog", "LongWire"
--- value = true (ON) or false (OFF)
 local function onVisualChanged(key, value)
 end
 
@@ -1269,7 +1238,6 @@ local function setVisual(key, value)
 	VisualValues[key] = value
 	visualToggles[key].paint()
 
-	-- Always Day and Always Night can never both be ON
 	if value then
 		if key == "AlwaysDay" then
 			setVisual("AlwaysNight", false)
@@ -1281,7 +1249,6 @@ local function setVisual(key, value)
 	onVisualChanged(key, value)
 end
 
--- Page = scrolling area with two columns (same style as the Player page)
 local visualsScroll = create("ScrollingFrame", {
 	Name = "VisualsControls",
 	Position = UDim2.fromOffset(0, 0),
@@ -1340,8 +1307,6 @@ end
 local visualsLeft = visualsColumn(1)
 local visualsRight = visualsColumn(2)
 
--- Toggle labels are 16px. All switches line up in one column, a small gap
--- after the longest label, so the label and its switch stay close together.
 local VISUAL_LABELS = {
 	"Always Day", "Always Night", "Remove Fog", "Shadows",
 	"Bridge", "Remove Boulders", "Walk on Water", "Remove Water",
@@ -1427,7 +1392,6 @@ local function createVisualToggle(parent, title, key, y)
 
 	visualToggles[key] = {paint = paint}
 
-	-- Activated works for both touch taps and mouse clicks
 	row.Activated:Connect(function()
 		setVisual(key, not VisualValues[key])
 	end)
@@ -1435,7 +1399,6 @@ local function createVisualToggle(parent, title, key, y)
 	paint()
 end
 
--- Section 1: Lighting
 local lightingSection = playerSection(visualsLeft, "Lighting", 148, 1)
 
 createVisualToggle(lightingSection, "Always Day", "AlwaysDay", 30)
@@ -1443,7 +1406,6 @@ createVisualToggle(lightingSection, "Always Night", "AlwaysNight", 58)
 createVisualToggle(lightingSection, "Remove Fog", "RemoveFog", 86)
 createVisualToggle(lightingSection, "Shadows", "Shadows", 114)
 
--- Section 2: World Modifications
 local worldSection = playerSection(visualsRight, "World Modifications", 148, 1)
 
 createVisualToggle(worldSection, "Bridge", "Bridge", 30)
@@ -1451,15 +1413,11 @@ createVisualToggle(worldSection, "Remove Boulders", "RemoveBoulders", 58)
 createVisualToggle(worldSection, "Walk on Water", "WalkOnWater", 86)
 createVisualToggle(worldSection, "Remove Water", "RemoveWater", 114)
 
--- Section 3: Building Enhancements
 local buildingSection = playerSection(visualsRight, "Building Enhancements", 64, 2)
 
 createVisualToggle(buildingSection, "Long Wire", "LongWire", 30)
 
 ---------------------------------------------------------------- Wood page
--- INTERFACE ONLY: the dropdown, slider and button change how the page looks and
--- update WoodValues. Nothing is given to the player yet.
--- Put your own game logic inside onGetTree below.
 
 local WoodValues = {
 	TreeType = "Oak",
@@ -1476,11 +1434,9 @@ local TREE_TYPES = {
 local UNOBTAINABLE = {Pink = true}
 local RED = Color3.fromHex("#FF5A5F")
 
--- Called when Get Tree is pressed. Add your game logic here later.
 local function onGetTree(treeType, amount)
 end
 
--- Page = scrolling area with two columns (same style as the Player / Visuals pages)
 local woodScroll = create("ScrollingFrame", {
 	Name = "WoodControls",
 	Position = UDim2.fromOffset(0, 0),
@@ -1540,7 +1496,7 @@ local woodLeft = woodColumn(1)
 local woodRight = woodColumn(2)
 
 local woodSection = playerSection(woodLeft, "Tree Selection", 166, 1)
-woodSection.ZIndex = 5 -- keeps the open dropdown list above the sections below it
+woodSection.ZIndex = 5
 
 label(woodSection, {
 	Position = UDim2.fromOffset(12, 32),
@@ -1550,7 +1506,6 @@ label(woodSection, {
 	Text = "Tree Type",
 })
 
--- Dropdown button (shows the selected wood)
 local treeButton = create("TextButton", {
 	Name = "TreeTypeDropdown",
 	Position = UDim2.fromOffset(12, 50),
@@ -1577,11 +1532,9 @@ local treeText = label(treeButton, {
 	Text = "Oak",
 })
 
--- Little arrow made from two bars (points down when closed, up when open)
 local chevronLeft = box(treeButton, PAGE_W - 45, 14, 8, 2, WHITE, 1, 45)
 local chevronRight = box(treeButton, PAGE_W - 39, 14, 8, 2, WHITE, 1, -45)
 
--- Tapping anywhere outside the open list closes it
 local treeBlocker = create("TextButton", {
 	Name = "DropdownBlocker",
 	Size = UDim2.fromScale(1, 1),
@@ -1592,7 +1545,6 @@ local treeBlocker = create("TextButton", {
 	ZIndex = 15,
 }, woodSection)
 
--- The scrollable list of all 20 wood types
 local TREE_ROW_H = 25
 
 local treeList = create("ScrollingFrame", {
@@ -1625,7 +1577,7 @@ create("UIListLayout", {
 }, treeList)
 
 local treeRows = {}
-local paintGetTree -- defined below with the Get Tree button
+local paintGetTree
 
 local function treeDisplay(name)
 	if UNOBTAINABLE[name] then
@@ -1729,17 +1681,14 @@ treeBlocker.Activated:Connect(function()
 	setTreeOpen(false)
 end)
 
--- Close the list if you leave the Wood tab
 pages.Wood:GetPropertyChangedSignal("Visible"):Connect(function()
 	if not pages.Wood.Visible then
 		setTreeOpen(false)
 	end
 end)
 
--- Amount slider: 1 to 100, starts at 1
 createPlayerSlider(woodSection, "Amount", "TreeAmount", 1, 100, 1, 86, WoodValues)
 
--- Get Tree button (gradient fill + press feedback)
 local getHolder = create("Frame", {
 	Name = "GetTree",
 	Position = UDim2.fromOffset(12, 132),
@@ -1770,7 +1719,6 @@ local getButton = create("TextButton", {
 	ZIndex = 2,
 }, getHolder)
 
--- Pink is unobtainable, so the button is greyed out while it is selected
 paintGetTree = function()
 	local obtainable = not UNOBTAINABLE[WoodValues.TreeType]
 
@@ -1798,7 +1746,6 @@ getButton.Activated:Connect(function()
 		return
 	end
 
-	-- Quick bright flash so you can see the press registered
 	getFill.BackgroundTransparency = 0.5
 	TweenService:Create(getFill, TweenInfo.new(0.3), {BackgroundTransparency = 0}):Play()
 
@@ -1808,8 +1755,6 @@ end)
 selectTree(WoodValues.TreeType)
 
 ---------------------------------------------------------------- Wood page: sections 2 to 5
--- INTERFACE ONLY: buttons only show a pressed state, toggles only change how they look.
--- Put your own game logic inside onWoodButton and onWoodToggle.
 
 local WoodToggleValues = {
 	Cutter1x1 = false,
@@ -1818,18 +1763,12 @@ local WoodToggleValues = {
 	ViewLoneCave = false,
 }
 
--- Called when a Wood button is pressed. name is one of:
--- "BringAllLogs", "SellAllLogs", "DismemberTree", "AutoSawmill",
--- "MillNearbyLogs", "SellSelectedPlanks", "LowerBridgeEye"
 local function onWoodButton(name)
 end
 
--- Called when a Wood toggle changes. key is one of:
--- "Cutter1x1", "ClickSell", "PlankLasso", "ViewLoneCave"
 local function onWoodToggle(key, value)
 end
 
--- Toggle labels are 16px; all switches line up a small gap after the longest label
 local WOOD_TOGGLE_LABELS = {
 	"1x1 Cutter", "Click Sell", "Plank Lasso", "View Lone Cave",
 }
@@ -1847,7 +1786,6 @@ for _, name in ipairs(WOOD_TOGGLE_LABELS) do
 	WOOD_LABEL_W = math.max(WOOD_LABEL_W, math.ceil(width) + 4)
 end
 
--- Button text is 16px, shrunk only if needed so the longest name stays fully visible
 local WOOD_BUTTON_W = math.floor((PAGE_W - 7 - 8) / 2) - 24
 local WOOD_BUTTON_TEXT = 16
 
@@ -1907,7 +1845,6 @@ local function createWoodToggle(parent, title, key, y)
 
 	corner(switchKnob, 8)
 
-	-- Shows the current state in words: ON (green) or OFF (grey)
 	local stateText = label(row, {
 		Position = UDim2.fromOffset(switchX + 48, 0),
 		Size = UDim2.fromOffset(34, 28),
@@ -1942,7 +1879,6 @@ local function createWoodToggle(parent, title, key, y)
 		stateText.TextColor3 = active and GREEN or GREY
 	end
 
-	-- Activated works for both touch taps and mouse clicks
 	row.Activated:Connect(function()
 		WoodToggleValues[key] = not WoodToggleValues[key]
 		paint()
@@ -1983,7 +1919,6 @@ local function createWoodButton(parent, title, key, y)
 
 	gradient(stroke, 0)
 
-	-- Pressed state: shrinks slightly and fills yellow while your finger is down
 	local buttonInfo = TweenInfo.new(0.1, Enum.EasingStyle.Quad)
 
 	local function press()
@@ -2011,35 +1946,30 @@ local function createWoodButton(parent, title, key, y)
 	end)
 end
 
--- Section 2: Log Management (left column, under Tree Selection)
 local logSection = playerSection(woodLeft, "Log Management", 142, 2)
 
 createWoodButton(logSection, "Bring All Logs", "BringAllLogs", 32)
 createWoodButton(logSection, "Sell All Logs", "SellAllLogs", 68)
 createWoodButton(logSection, "Dismember Tree", "DismemberTree", 104)
 
--- Section 3: Wood Processing (right column)
 local processingSection = playerSection(woodRight, "Wood Processing", 138, 1)
 
 createWoodButton(processingSection, "Auto Sawmill", "AutoSawmill", 32)
 createWoodButton(processingSection, "Mill Nearby Logs", "MillNearbyLogs", 68)
 createWoodToggle(processingSection, "1x1 Cutter", "Cutter1x1", 102)
 
--- Section 4: Selling Tools
 local sellingSection = playerSection(woodRight, "Selling Tools", 126, 2)
 
 createWoodToggle(sellingSection, "Click Sell", "ClickSell", 30)
 createWoodToggle(sellingSection, "Plank Lasso", "PlankLasso", 58)
 createWoodButton(sellingSection, "Sell Selected Planks", "SellSelectedPlanks", 90)
 
--- Section 5: World Tools
 local worldToolsSection = playerSection(woodRight, "World Tools", 100, 3)
 
 createWoodButton(worldToolsSection, "Lower Bridge (Eye)", "LowerBridgeEye", 32)
 createWoodToggle(worldToolsSection, "View Lone Cave", "ViewLoneCave", 66)
 
 ---------------------------------------------------------------- Building page
--- INTERFACE ONLY (prototype). Nothing is saved, previewed or built.
 
 local function buildBuildingPage()
 	local page = pages.Building
@@ -2090,7 +2020,7 @@ local function buildBuildingPage()
 	local columns = create("Frame", {
 		Name = "Columns",
 		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
 		LayoutOrder = 1,
 	}, scroll)
@@ -2106,7 +2036,7 @@ local function buildBuildingPage()
 		local frame = create("Frame", {
 			Name = "Column" .. order,
 			Size = UDim2.new(0.5, -4, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			LayoutOrder = order,
 		}, columns)
@@ -2809,7 +2739,6 @@ end
 buildBuildingPage()
 
 ---------------------------------------------------------------- Vehicles page
--- INTERFACE ONLY (prototype). Nothing is applied to a real vehicle.
 
 local function buildVehiclesPage()
 	local page = pages.Vehicles
@@ -3073,7 +3002,6 @@ local function buildVehiclesPage()
 	end
 
 	local draggingSpeed = false
-
 	local unregisterSpeedHandler
 
 	track.InputBegan:Connect(function(input)
@@ -3326,7 +3254,6 @@ end
 buildVehiclesPage()
 
 ---------------------------------------------------------------- Automation page
--- INTERFACE ONLY (prototype). Neither feature does anything yet.
 
 local function buildAutomationPage()
 	local page = pages.Automation
@@ -3473,7 +3400,6 @@ end
 buildAutomationPage()
 
 ---------------------------------------------------------------- Utilities page
--- INTERFACE ONLY (prototype). None of these controls does its real job yet.
 
 local function buildUtilitiesPage()
 	local page = pages.Utilities
@@ -4355,8 +4281,9 @@ end
 local menuPill = makePill("MenuPill", "EVIAN HUB", 0, PILL_MARGIN)
 local actionPill = makePill("ActionPill", "FLY", 1, -PILL_MARGIN)
 
-local menuPillDrag = makeDraggable(menuPill, menuPill)
-local actionPillDrag = makeDraggable(actionPill, actionPill)
+local PILL_DRAG_THRESHOLD = 18
+local menuPillDrag = makeDraggable(menuPill, menuPill, PILL_DRAG_THRESHOLD)
+local actionPillDrag = makeDraggable(actionPill, actionPill, PILL_DRAG_THRESHOLD)
 
 ---------------------------------------------------------------- EVIAN HUB: shows / hides the main window
 
