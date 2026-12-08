@@ -256,8 +256,8 @@ fitToScreen()
 local DRAG_THRESHOLD = 8 -- pixels you must move before it counts as a drag
 local KEEP_ON_SCREEN = 40 -- always leave at least this much visible
 
-local function makeDraggable(target, handle)
-	local state = {moved = false}
+local function makeDraggable(target, handle, canDrag)
+	local state = {moved = false, isMoveGesture = false}
 	local dragging = false
 	local dragInput, startPointer, startPosition, startAbsolute, targetSize
 	local unregisterInputHandler
@@ -270,8 +270,17 @@ local function makeDraggable(target, handle)
 			return
 		end
 
-		dragging = true
+		if dragging then
+			return
+		end
+
 		state.moved = false
+		state.isMoveGesture = canDrag ~= nil and canDrag()
+		if canDrag and not state.isMoveGesture then
+			return
+		end
+
+		dragging = true
 		dragInput = input
 		startPointer = input.Position
 		startPosition = target.Position
@@ -279,7 +288,7 @@ local function makeDraggable(target, handle)
 		targetSize = target.AbsoluteSize
 
 		unregisterInputHandler = registerInputHandler(function(changedInput)
-			if not dragging then
+			if not dragging or (canDrag and not canDrag()) then
 				return
 			end
 
@@ -4376,8 +4385,21 @@ end
 local menuPill = makePill("MenuPill", "EVIAN HUB", 0, PILL_MARGIN)
 local actionPill = makePill("ActionPill", "FLY", 1, -PILL_MARGIN)
 
-local menuPillDrag = makeDraggable(menuPill, menuPill)
-local actionPillDrag = makeDraggable(actionPill, actionPill)
+-- Side buttons are locked for normal play. Settings temporarily enables moving them.
+local sideButtonsMovable = false
+local updateSideButtonMode = function() end
+
+local function setSideButtonsMovable(movable)
+	sideButtonsMovable = movable
+	updateSideButtonMode()
+end
+
+local function canMoveSideButtons()
+	return sideButtonsMovable
+end
+
+local menuPillDrag = makeDraggable(menuPill, menuPill, canMoveSideButtons)
+local actionPillDrag = makeDraggable(actionPill, actionPill, canMoveSideButtons)
 
 ---------------------------------------------------------------- EVIAN HUB: shows / hides the main window
 
@@ -4391,6 +4413,10 @@ end)
 
 local function setMenu(open)
 	menuOpen = open
+
+	if not open then
+		setSideButtonsMovable(false)
+	end
 
 	if open then
 		holder.Visible = true
@@ -4418,7 +4444,7 @@ local function setMenu(open)
 end
 
 menuPill.Activated:Connect(function()
-	if menuPillDrag.moved then
+	if menuPillDrag.moved or menuPillDrag.isMoveGesture or sideButtonsMovable then
 		return
 	end
 
@@ -4449,7 +4475,7 @@ local function paintAction()
 end
 
 actionPill.Activated:Connect(function()
-	if actionPillDrag.moved then
+	if actionPillDrag.moved or actionPillDrag.isMoveGesture or sideButtonsMovable then
 		return
 	end
 
@@ -4871,7 +4897,7 @@ local function buildSettingsPage()
 	end
 
 	local appearance = settingsSection("APPEARANCE", 246, 1)
-	local layoutSection = settingsSection("LAYOUT", 120, 2)
+	local layoutSection = settingsSection("LAYOUT", 176, 2)
 	local configSection = settingsSection("CONFIGURATIONS", 120, 3)
 	local interfaceSection = settingsSection("INTERFACE", 78, 4)
 
@@ -5401,6 +5427,42 @@ local function buildSettingsPage()
 		button.flash("Position reset", GREEN)
 		notify("Window position reset")
 	end)
+
+	local moveButtonsControl = create("TextButton", {
+		Name = "MoveSideButtons",
+		Position = UDim2.fromOffset(12, 116),
+		Size = UDim2.new(1, -24, 0, 34),
+		BackgroundColor3 = CHARCOAL,
+		BorderSizePixel = 0,
+		AutoButtonColor = false,
+		Font = Enum.Font.GothamBold,
+		TextSize = 16,
+		TextColor3 = WHITE,
+	}, layoutSection)
+	corner(moveButtonsControl, 17)
+	create("UIStroke", {
+		Color = GREY,
+		Thickness = 1.5,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, moveButtonsControl)
+	pressEffect(moveButtonsControl)
+
+	updateSideButtonMode = function()
+		moveButtonsControl.Text = sideButtonsMovable and "Move Side Buttons: ON" or "Move Side Buttons: OFF"
+		moveButtonsControl.TextColor3 = sideButtonsMovable and GREEN or WHITE
+	end
+	moveButtonsControl.Activated:Connect(function()
+		setSideButtonsMovable(not sideButtonsMovable)
+	end)
+	updateSideButtonMode()
+
+	label(layoutSection, {
+		Position = UDim2.fromOffset(14, 152),
+		Size = UDim2.new(1, -28, 0, 16),
+		TextSize = 11,
+		TextColor3 = GREY,
+		Text = "Turn on to drag the side buttons; turn off to lock them.",
+	})
 
 	local function encode()
 		return table.concat({state.theme, state.p:ToHex(), state.a:ToHex(), state.bg:ToHex(), state.layout}, "|")
