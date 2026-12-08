@@ -1,17 +1,17 @@
 
 --[[
     LT2 VISION V5
-    Mobile-first Blueprint Tracer
-    Build / Players / Settings
+    COMPACT MOBILE REDESIGN
 
-    Original GUI design:
-    Graphite / Electric Violet / Mint
-
-    Mobile:
-    Touch dragging
-    Floating logo button
-    Minimise / Reopen
+    Interface:
+    Compact graphite / violet / mint dashboard
+    280 x 260 main window
+    Floating logo-only minimise button
+    Touch and mouse dragging
     Screen boundary protection
+
+    Sections:
+    BUILD / PLAYERS / SETTINGS
 
     Preserved:
     Blueprint detection
@@ -50,7 +50,6 @@ end)
 local running = true
 local connections = {}
 local tracked = {}
-
 local selectedPlayer = LP
 
 --==================================================
@@ -73,18 +72,17 @@ local widthIndex = 2
 --==================================================
 
 local Theme = {
-    Background = Color3.fromRGB(19, 21, 29),
-    Panel = Color3.fromRGB(27, 30, 41),
-    Surface = Color3.fromRGB(35, 39, 52),
-    SurfaceActive = Color3.fromRGB(75, 54, 116),
+    Background = Color3.fromRGB(17, 19, 27),
+    Panel = Color3.fromRGB(25, 28, 39),
+    Surface = Color3.fromRGB(34, 38, 51),
+    SurfaceActive = Color3.fromRGB(68, 48, 105),
 
     Accent = Color3.fromRGB(166, 111, 255),
     Mint = Color3.fromRGB(85, 255, 205),
 
     Text = Color3.fromRGB(240, 240, 250),
-    Muted = Color3.fromRGB(153, 157, 177),
-
-    Border = Color3.fromRGB(76, 66, 103)
+    Muted = Color3.fromRGB(145, 151, 171),
+    Border = Color3.fromRGB(68, 61, 91)
 }
 
 --==================================================
@@ -123,14 +121,14 @@ local function label(parent, text, size, position, options)
         BackgroundTransparency = 1,
         Text = text,
         Font = options.Font or Enum.Font.GothamMedium,
-        TextSize = options.TextSize or 12,
+        TextSize = options.TextSize or 10,
         TextColor3 = options.Color or Theme.Text,
         TextXAlignment = options.Alignment or Enum.TextXAlignment.Left,
         TextYAlignment = options.VerticalAlignment or Enum.TextYAlignment.Center,
         TextWrapped = options.Wrapped or false,
         Size = size,
         Position = position,
-        ZIndex = options.ZIndex or 2
+        ZIndex = options.ZIndex or 4
     }, parent)
 end
 
@@ -138,17 +136,17 @@ local function button(parent, text, size, position)
     local b = create("TextButton", {
         Text = text,
         Font = Enum.Font.GothamBold,
-        TextSize = 11,
+        TextSize = 9,
         TextColor3 = Theme.Text,
         BackgroundColor3 = Theme.Surface,
         BorderSizePixel = 0,
         Size = size,
         Position = position,
         AutoButtonColor = true,
-        ZIndex = 3
+        ZIndex = 4
     }, parent)
 
-    round(b, 8)
+    round(b, 7)
 
     return b
 end
@@ -159,7 +157,7 @@ local function addConnection(connection)
 end
 
 --==================================================
--- ORIGINAL CUSTOM LOGO
+-- CUSTOM LOGO
 --==================================================
 
 local function createLogo(parent, size)
@@ -217,7 +215,7 @@ local GUI = create("ScreenGui", {
 }, PlayerGui)
 
 local Main = create("Frame", {
-    Size = UDim2.fromOffset(320, 350),
+    Size = UDim2.fromOffset(280, 260),
     Position = UDim2.fromOffset(200, 200),
     BackgroundColor3 = Theme.Background,
     BorderSizePixel = 0,
@@ -226,29 +224,31 @@ local Main = create("Frame", {
     ZIndex = 1
 }, GUI)
 
-round(Main, 13)
-outline(Main, Theme.Accent, 0.35)
+round(Main, 12)
+outline(Main, Theme.Accent, 0.3)
 
 local MainScale = create("UIScale", {
     Scale = 1
 }, Main)
 
+-- Floating minimise button
+
 local MiniButton = create("ImageButton", {
-    Size = UDim2.fromOffset(50, 50),
+    Size = UDim2.fromOffset(42, 42),
     Position = UDim2.fromOffset(200, 200),
     BackgroundColor3 = Theme.Background,
     BorderSizePixel = 0,
     Image = "",
     Visible = false,
     AutoButtonColor = true,
-    ZIndex = 20,
+    ZIndex = 5,
     Active = true
 }, GUI)
 
-round(MiniButton, 15)
+round(MiniButton, 13)
 outline(MiniButton, Theme.Accent, 0)
 
-createLogo(MiniButton, 50)
+createLogo(MiniButton, 42)
 
 --==================================================
 -- RESPONSIVE SIZING
@@ -279,8 +279,8 @@ end
 local function updateScale()
     local viewport = getViewport()
 
-    local scaleX = (viewport.X - 20) / 320
-    local scaleY = (viewport.Y - 20) / 350
+    local scaleX = (viewport.X - 16) / 280
+    local scaleY = (viewport.Y - 16) / 260
 
     MainScale.Scale = math.clamp(
         math.min(scaleX, scaleY, 1),
@@ -312,53 +312,63 @@ end
 --==================================================
 
 local Header = create("Frame", {
-    Size = UDim2.new(1, 0, 0, 48),
+    Size = UDim2.new(1, 0, 0, 38),
     BackgroundColor3 = Theme.Panel,
     BorderSizePixel = 0,
     ZIndex = 2
 }, Main)
 
-round(Header, 12)
+round(Header, 11)
+
+-- Accent line
+
+create("Frame", {
+    Size = UDim2.new(1, -24, 0, 2),
+    Position = UDim2.fromOffset(12, 36),
+    BackgroundColor3 = Theme.Accent,
+    BorderSizePixel = 0,
+    ZIndex = 5
+}, Header)
 
 local DragArea = create("Frame", {
-    Size = UDim2.new(1, -52, 1, 0),
+    Size = UDim2.new(1, -48, 1, 0),
     BackgroundTransparency = 1,
     Active = true,
     ZIndex = 3
 }, Header)
 
-createLogo(DragArea, 25).Position = UDim2.fromOffset(12, 11)
+createLogo(DragArea, 23).Position = UDim2.fromOffset(9, 7)
 
 label(
     DragArea,
     "LT2 VISION",
-    UDim2.fromOffset(170, 20),
-    UDim2.fromOffset(45, 5),
+    UDim2.fromOffset(150, 17),
+    UDim2.fromOffset(38, 3),
     {
         Font = Enum.Font.GothamBold,
-        TextSize = 14
+        TextSize = 12
     }
 )
 
 label(
     DragArea,
-    "BLUEPRINT SYSTEM  /  V5",
-    UDim2.fromOffset(190, 15),
-    UDim2.fromOffset(46, 25),
+    "BLUEPRINT TRACKER",
+    UDim2.fromOffset(140, 12),
+    UDim2.fromOffset(39, 20),
     {
         Color = Theme.Mint,
-        TextSize = 8
+        TextSize = 7
     }
 )
 
 local Minimize = button(
     Header,
     "−",
-    UDim2.fromOffset(32, 30),
-    UDim2.new(1, -40, 0, 9)
+    UDim2.fromOffset(28, 25),
+    UDim2.new(1, -35, 0, 6)
 )
 
-Minimize.TextSize = 20
+Minimize.TextSize = 18
 Minimize.BackgroundColor3 = Theme.SurfaceActive
 
 --==================================================
@@ -375,30 +385,28 @@ for i, name in ipairs(tabNames) do
     local tab = button(
         Main,
         name,
-        UDim2.new(1/3, -9, 0, 32),
-        UDim2.new((i-1)/3, 6, 0, 56)
+        UDim2.new(1/3, -7, 0, 26),
+        UDim2.new((i-1)/3, 6, 0, 44)
     )
 
-    tab.TextSize = 9
+    tab.TextSize = 8
 
     Tabs[name] = tab
 
     Pages[name] = create("Frame", {
         Name = name .. "Page",
-        Position = UDim2.fromOffset(10, 98),
-        Size = UDim2.new(1, -20, 1, -108),
+        Position = UDim2.fromOffset(9, 77),
+        Size = UDim2.new(1, -18, 1, -86),
         BackgroundTransparency = 1,
         Visible = false,
         ZIndex = 2
     }, Main)
 end
 
-local activeTab = "BUILD"
-
 local function switchTab(name)
-    activeTab = name
 
     for tabName, page in pairs(Pages) do
+
         page.Visible = tabName == name
 
         Tabs[tabName].BackgroundColor3 =
@@ -414,6 +422,7 @@ local function switchTab(name)
 end
 
 for name, tab in pairs(Tabs) do
+
     tab.Activated:Connect(function()
         switchTab(name)
     end)
@@ -428,54 +437,55 @@ local Build = Pages.BUILD
 label(
     Build,
     "BLUEPRINT MONITOR",
-    UDim2.new(1, 0, 0, 20),
+    UDim2.new(1, -10, 0, 17),
     UDim2.fromOffset(5, 0),
     {
         Font = Enum.Font.GothamBold,
         Color = Theme.Mint,
-        TextSize = 10
+        TextSize = 9
     }
 )
 
 local TargetLabel = label(
     Build,
     "TARGET  /  " .. LP.Name,
-    UDim2.new(1, -10, 0, 23),
-    UDim2.fromOffset(5, 27),
+    UDim2.new(1, -10, 0, 17),
+    UDim2.fromOffset(5, 17),
     {
         Color = Theme.Muted,
-        TextSize = 10
+        TextSize = 8
     }
 )
 
 local TracerButton = button(
     Build,
-    "TRACERS  /  ON",
-    UDim2.new(1, -10, 0, 38),
-    UDim2.fromOffset(5, 57)
+    "TRACERS  ON",
+    UDim2.new(0.5, -8, 0, 32),
+    UDim2.fromOffset(5, 39)
 )
 
 local LooseButton = button(
     Build,
-    "LOOSE DETECTION  /  OFF",
-    UDim2.new(1, -10, 0, 38),
-    UDim2.fromOffset(5, 103)
+    "LOOSE  OFF",
+    UDim2.new(0.5, -8, 0, 32),
+    UDim2.new(0.5, 3, 0, 39)
 )
 
 local CountPanel = create("Frame", {
-    Size = UDim2.new(1, -10, 0, 51),
-    Position = UDim2.fromOffset(5, 152),
+    Size = UDim2.new(1, -10, 0, 47),
+    Position = UDim2.fromOffset(5, 80),
     BackgroundColor3 = Theme.Panel,
     BorderSizePixel = 0,
-    ZIndex = 2
+    ZIndex = 3
 }, Build)
 
-round(CountPanel, 9)
+round(CountPanel, 8)
+outline(CountPanel, Theme.Border, 0.55)
 
 label(
     CountPanel,
     "BLUEPRINTS FOUND",
-    UDim2.fromOffset(180, 17),
+    UDim2.fromOffset(150, 14),
     UDim2.fromOffset(10, 5),
     {
         Color = Theme.Muted,
@@ -486,49 +496,50 @@ label(
 local CountLabel = label(
     CountPanel,
     "0",
-    UDim2.fromOffset(80, 25),
-    UDim2.fromOffset(10, 21),
+    UDim2.fromOffset(65, 30),
+    UDim2.fromOffset(10, 17),
     {
         Font = Enum.Font.GothamBold,
         Color = Theme.Mint,
-        TextSize = 17
+        TextSize = 19
     }
 )
 
 local InfoLabel = label(
     Build,
     "Waiting for scan...",
-    UDim2.new(1, -10, 0, 30),
-    UDim2.fromOffset(5, 210),
+    UDim2.new(1, -12, 0, 25),
+    UDim2.fromOffset(6, 134),
     {
         Color = Theme.Muted,
-        TextSize = 9,
+        TextSize = 8,
         Wrapped = true
     }
 )
 
 local function refreshButtons()
+
     TracerButton.Text =
-        "TRACERS  /  "
-        .. (Settings.Tracers and "ON" or "OFF")
+        Settings.Tracers and "TRACERS  ON" or "TRACERS  OFF"
 
     TracerButton.TextColor3 =
         Settings.Tracers and Theme.Mint or Theme.Muted
 
     LooseButton.Text =
-        "LOOSE DETECTION  /  "
-        .. (Settings.LooseDetection and "ON" or "OFF")
+        Settings.LooseDetection and "LOOSE  ON" or "LOOSE  OFF"
 
     LooseButton.TextColor3 =
         Settings.LooseDetection and Theme.Mint or Theme.Muted
 end
 
 TracerButton.Activated:Connect(function()
+
     Settings.Tracers = not Settings.Tracers
 
     refreshButtons()
 
     for _, data in pairs(tracked) do
+
         if data.beam.Parent then
             data.beam.Enabled = Settings.Tracers
         end
@@ -536,7 +547,9 @@ TracerButton.Activated:Connect(function()
 end)
 
 LooseButton.Activated:Connect(function()
+
     Settings.LooseDetection = not Settings.LooseDetection
+
     refreshButtons()
 end)
 
@@ -551,18 +564,18 @@ local PlayerPage = Pages.PLAYERS
 label(
     PlayerPage,
     "SELECT PLOT OWNER",
-    UDim2.new(1, 0, 0, 23),
+    UDim2.new(1, -10, 0, 20),
     UDim2.fromOffset(5, 0),
     {
         Color = Theme.Mint,
         Font = Enum.Font.GothamBold,
-        TextSize = 10
+        TextSize = 9
     }
 )
 
 local PlayerList = create("ScrollingFrame", {
-    Size = UDim2.new(1, -10, 1, -32),
-    Position = UDim2.fromOffset(5, 29),
+    Size = UDim2.new(1, -10, 1, -25),
+    Position = UDim2.fromOffset(5, 24),
     BackgroundColor3 = Theme.Panel,
     BorderSizePixel = 0,
     ScrollBarThickness = 3,
@@ -570,21 +583,21 @@ local PlayerList = create("ScrollingFrame", {
     CanvasSize = UDim2.fromOffset(0, 0),
     AutomaticCanvasSize = Enum.AutomaticSize.Y,
     Active = true,
-    ZIndex = 2
+    ZIndex = 3
 }, PlayerPage)
 
 round(PlayerList, 8)
 
 create("UIListLayout", {
-    Padding = UDim.new(0, 5),
+    Padding = UDim.new(0, 4),
     SortOrder = Enum.SortOrder.LayoutOrder
 }, PlayerList)
 
 create("UIPadding", {
-    PaddingTop = UDim.new(0, 6),
-    PaddingLeft = UDim.new(0, 6),
-    PaddingRight = UDim.new(0, 6),
-    PaddingBottom = UDim.new(0, 6)
+    PaddingTop = UDim.new(0, 5),
+    PaddingLeft = UDim.new(0, 5),
+    PaddingRight = UDim.new(0, 5),
+    PaddingBottom = UDim.new(0, 5)
 }, PlayerList)
 
 local playerButtons = {}
@@ -637,16 +650,16 @@ local function rebuildPlayers()
         local b = button(
             PlayerList,
             name,
-            UDim2.new(1, -3, 0, 38),
+            UDim2.new(1, -3, 0, 30),
             UDim2.fromOffset(0, 0)
         )
 
         b.TextXAlignment = Enum.TextXAlignment.Left
-        b.TextSize = 10
+        b.TextSize = 9
         b.LayoutOrder = i
 
         create("UIPadding", {
-            PaddingLeft = UDim.new(0, 10)
+            PaddingLeft = UDim.new(0, 9)
         }, b)
 
         playerButtons[plr] = b
@@ -677,6 +690,7 @@ addConnection(
         end
 
         task.defer(function()
+
             if running then
                 rebuildPlayers()
             end
@@ -695,20 +709,20 @@ local SettingsPage = Pages.SETTINGS
 label(
     SettingsPage,
     "TRACER CONFIGURATION",
-    UDim2.new(1, 0, 0, 24),
+    UDim2.new(1, -10, 0, 20),
     UDim2.fromOffset(5, 0),
     {
         Color = Theme.Mint,
         Font = Enum.Font.GothamBold,
-        TextSize = 10
+        TextSize = 9
     }
 )
 
 local WidthButton = button(
     SettingsPage,
     "BEAM WIDTH  /  0.18",
-    UDim2.new(1, -10, 0, 39),
-    UDim2.fromOffset(5, 36)
+    UDim2.new(1, -10, 0, 34),
+    UDim2.fromOffset(5, 29)
 )
 
 WidthButton.Activated:Connect(function()
@@ -731,25 +745,25 @@ WidthButton.Activated:Connect(function()
     end
 end)
 
-local RefreshLabel = label(
+label(
     SettingsPage,
     "AUTOMATIC SCAN  /  EVERY 2 SECONDS",
-    UDim2.new(1, -10, 0, 30),
-    UDim2.fromOffset(7, 87),
+    UDim2.new(1, -10, 0, 22),
+    UDim2.fromOffset(7, 76),
     {
         Color = Theme.Muted,
-        TextSize = 9
+        TextSize = 8
     }
 )
 
-local StatusLabel = label(
+label(
     SettingsPage,
     "SYSTEM STATUS  /  ACTIVE",
-    UDim2.new(1, -10, 0, 30),
-    UDim2.fromOffset(7, 122),
+    UDim2.new(1, -10, 0, 22),
+    UDim2.fromOffset(7, 104),
     {
         Color = Theme.Mint,
-        TextSize = 9
+        TextSize = 8
     }
 )
 
@@ -1187,6 +1201,7 @@ end)
 
 addConnection(
     LP.CharacterAdded:Connect(function()
+
         task.wait(0.5)
 
         if running then
@@ -1217,6 +1232,7 @@ _G.LT2VisionV5Cleanup = function()
     running = false
 
     for _, connection in ipairs(connections) do
+
         pcall(function()
             connection:Disconnect()
         end)
@@ -1227,6 +1243,7 @@ _G.LT2VisionV5Cleanup = function()
     end
 
     if originAttachment then
+
         pcall(function()
             originAttachment:Destroy()
         end)
@@ -1250,12 +1267,16 @@ end
 switchTab("BUILD")
 updateScale()
 
-local viewport = getViewport()
+task.defer(function()
 
-Main.Position = UDim2.fromOffset(
-    math.max(0, (viewport.X - Main.AbsoluteSize.X) / 2),
-    math.max(0, (viewport.Y - Main.AbsoluteSize.Y) / 2)
-)
+    local viewport = getViewport()
+    local size = Main.AbsoluteSize
+
+    Main.Position = UDim2.fromOffset(
+        math.max(0, (viewport.X - size.X) / 2),
+        math.max(0, (viewport.Y - size.Y) / 2)
+    )
+end)
 
 refreshButtons()
 
@@ -1274,4 +1295,4 @@ task.spawn(function()
 end)
 
 print("[LT2 VISION V5] Loaded successfully")
-print("[LT2 VISION V5] Mobile interface ready")
+print("[LT2 VISION V5] Compact mobile interface ready")
