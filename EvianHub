@@ -373,7 +373,7 @@ label(window, {
 	Size = UDim2.fromOffset(260, 12),
 	TextColor3 = GREY,
 	TextSize = 10,
-	Text = "Your LT3 experience, organised.",
+	Text = "Your LT2 experience, organised.",
 })
 
 local function iconButton(name, x)
@@ -685,21 +685,11 @@ local characterAddedConn = nil
 local flyEnabled = false
 local flyRenderConn = nil
 local flyStateAddedConn = nil
-
-local function getCharacterParts()
-	local character = localPlayer.Character
-	if not character then
-		return nil, nil
-	end
-
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not rootPart then
-		return character, nil
-	end
-
-	return character, rootPart, humanoid
-end
+local flyAttachment = nil
+local flyVelocity = nil
+local flyHumanoid = nil
+local flyRootPart = nil
+local flyGeneration = 0
 
 local function stopFlightLoop()
 	if flyRenderConn then
@@ -712,17 +702,29 @@ local function stopFlightLoop()
 		flyStateAddedConn = nil
 	end
 
-	local _, rootPart, humanoid = getCharacterParts()
-	if humanoid then
-		humanoid.PlatformStand = false
+	if flyVelocity then
+		flyVelocity:Destroy()
+		flyVelocity = nil
 	end
-	if rootPart then
-		rootPart.AssemblyLinearVelocity = Vector3.zero
-		rootPart.AssemblyAngularVelocity = Vector3.zero
+	if flyAttachment then
+		flyAttachment:Destroy()
+		flyAttachment = nil
 	end
+	if flyHumanoid and flyHumanoid.Parent then
+		flyHumanoid.PlatformStand = false
+	end
+	if flyRootPart and flyRootPart.Parent then
+		flyRootPart.AssemblyLinearVelocity = Vector3.zero
+		flyRootPart.AssemblyAngularVelocity = Vector3.zero
+	end
+	flyHumanoid = nil
+	flyRootPart = nil
 end
 
 local function startFlightLoop()
+	-- Invalidate any pending character wait before starting a new flight session.
+	flyGeneration += 1
+	local generation = flyGeneration
 	stopFlightLoop()
 
 	local character = localPlayer.Character
@@ -730,106 +732,123 @@ local function startFlightLoop()
 		return
 	end
 
-	local humanoid = character:WaitForChild("Humanoid", 10)
-	local rootPart = character:WaitForChild("HumanoidRootPart", 10)
-	if not humanoid or not rootPart or character ~= localPlayer.Character then
-		return
-	end
-
-	humanoid.PlatformStand = true
-
-	flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
-		if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
-			humanoid.PlatformStand = true
-		end
-	end)
-
-	flyRenderConn = RunService.RenderStepped:Connect(function()
-		if not flyEnabled then
+	task.spawn(function()
+		local humanoid = character:WaitForChild("Humanoid", 10)
+		local rootPart = character:WaitForChild("HumanoidRootPart", 10)
+		if not flyEnabled or generation ~= flyGeneration or not humanoid or not rootPart
+			or character ~= localPlayer.Character or not humanoid.Parent or not rootPart.Parent then
 			return
 		end
 
-		local currentChar = localPlayer.Character
-		if not currentChar or currentChar ~= character then
-			return
-		end
+		flyHumanoid = humanoid
+		flyRootPart = rootPart
+		flyAttachment = Instance.new("Attachment")
+		flyAttachment.Name = "EvianFlightAttachment"
+		flyAttachment.Parent = rootPart
 
-		local hum = currentChar:FindFirstChildOfClass("Humanoid")
-		local hrp = currentChar:FindFirstChild("HumanoidRootPart")
-		local camera = workspace.CurrentCamera
-		if not hum or not hrp or not camera then
-			return
-		end
+		-- The physics solver maintains the target velocity, including zero while idle,
+		-- so gravity does not pull the character down between rendered frames.
+		local velocity = Instance.new("LinearVelocity")
+		velocity.Name = "EvianFlightVelocity"
+		velocity.Attachment0 = flyAttachment
+		velocity.RelativeTo = Enum.ActuatorRelativeTo.World
+		velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+		velocity.ForceLimitsEnabled = false
+		velocity.VectorVelocity = Vector3.zero
+		velocity.Parent = rootPart
+		flyVelocity = velocity
 
-		hum.PlatformStand = true
+		humanoid.PlatformStand = true
 
-		local speed = PlayerControlValues.FlySpeed or 50
-		local moveVec = Vector3.zero
+		flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
+			if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
+				humanoid.PlatformStand = true
+			end
+		end)
 
-		-- Touch/mobile movement uses Humanoid.MoveDirection projected onto camera axes
-		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
-			if hum.MoveDirection.Magnitude > 0.01 then
-				local camLook = camera.CFrame.LookVector
-				local camRight = camera.CFrame.RightVector
-				local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
-				local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
-				moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
-			end
-		else
-			local forward = 0
-			local right = 0
-			local up = 0
-
-			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
-				forward += 1
-			end
-			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
-				forward -= 1
-			end
-			if UserInputService:IsKeyDown(Enum.KeyCode.D) then
-				right += 1
-			end
-			if UserInputService:IsKeyDown(Enum.KeyCode.A) then
-				right -= 1
-			end
-			if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then
-				up += 1
-			end
-			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
-				up -= 1
+		flyRenderConn = RunService.RenderStepped:Connect(function()
+			if not flyEnabled or localPlayer.Character ~= character then
+				return
 			end
 
-			if hum.MoveDirection.Magnitude > 0.01 and forward == 0 and right == 0 then
-				moveVec += camera.CFrame.LookVector * hum.MoveDirection:Dot(camera.CFrame.LookVector)
-				moveVec += camera.CFrame.RightVector * hum.MoveDirection:Dot(camera.CFrame.RightVector)
+			local hum = character:FindFirstChildOfClass("Humanoid")
+			local hrp = character:FindFirstChild("HumanoidRootPart")
+			local camera = workspace.CurrentCamera
+			if not hum or hrp ~= rootPart or not camera then
+				return
+			end
+
+			hum.PlatformStand = true
+
+			local speed = PlayerControlValues.FlySpeed or 50
+			local moveVec = Vector3.zero
+
+			-- Touch/mobile movement uses Humanoid.MoveDirection projected onto camera axes
+			if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+				if hum.MoveDirection.Magnitude > 0.01 then
+					local camLook = camera.CFrame.LookVector
+					local camRight = camera.CFrame.RightVector
+					local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
+					local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
+					moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
+				end
 			else
-				moveVec += camera.CFrame.LookVector * forward
-				moveVec += camera.CFrame.RightVector * right
+				local forward = 0
+				local right = 0
+				local up = 0
+
+				if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+					forward += 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+					forward -= 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+					right += 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+					right -= 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then
+					up += 1
+				end
+				if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+					up -= 1
+				end
+
+				if hum.MoveDirection.Magnitude > 0.01 and forward == 0 and right == 0 then
+					moveVec += camera.CFrame.LookVector * hum.MoveDirection:Dot(camera.CFrame.LookVector)
+					moveVec += camera.CFrame.RightVector * hum.MoveDirection:Dot(camera.CFrame.RightVector)
+				else
+					moveVec += camera.CFrame.LookVector * forward
+					moveVec += camera.CFrame.RightVector * right
+				end
+
+				moveVec += Vector3.new(0, up, 0)
 			end
 
-			moveVec += Vector3.new(0, up, 0)
-		end
+			if moveVec.Magnitude > 1 then
+				moveVec = moveVec.Unit
+			end
 
-		if moveVec.Magnitude > 1 then
-			moveVec = moveVec.Unit
-		end
+			local lookDir = camera.CFrame.LookVector
+			local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
+			if flatLook.Magnitude > 0.001 then
+				hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatLook.Unit)
+			end
 
-		local lookDir = camera.CFrame.LookVector
-		local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
-		if flatLook.Magnitude > 0.001 then
-			hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatLook.Unit)
-		end
-
-		hrp.AssemblyLinearVelocity = moveVec * speed
-		hrp.AssemblyAngularVelocity = Vector3.zero
+			velocity.VectorVelocity = moveVec * speed
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end)
 	end)
 end
 
 local function setFlyState(active)
 	flyEnabled = active
 	if flyEnabled then
-		task.spawn(startFlightLoop)
+		startFlightLoop()
 	else
+		flyGeneration += 1
 		stopFlightLoop()
 	end
 end
@@ -882,14 +901,16 @@ local function onCharacterAdded(character)
 		bindHumanoidWalkspeed(humanoid)
 	end
 
-	if flyEnabled then
-		task.spawn(startFlightLoop)
+	if flyEnabled and character == localPlayer.Character then
+		startFlightLoop()
 	end
 end
 
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
+	flyEnabled = false
+	flyGeneration += 1
 	stopFlightLoop()
 	if activeWalkspeedConn then
 		activeWalkspeedConn:Disconnect()
@@ -4149,7 +4170,7 @@ text(
 	Enum.Font.GothamBlack
 )
 
-text(welcome, 14, 38, 280, 14, "Your ultimate Lumber Tycoon 3 script hub.", 11, GREY)
+text(welcome, 14, 38, 280, 14, "Your ultimate Lumber Tycoon 2 script hub.", 11, GREY)
 text(welcome, 14, 53, 280, 14, "Explore the features and enjoy your experience!", 11, GREY)
 
 local discord = create("TextButton", {
@@ -4229,7 +4250,7 @@ create("Frame", {
 row(34, "Version:", "1.0.0")
 row(52, "Status:", "Online", GREEN)
 box(info, INFO_W - 56, 61, 7, 7, GREEN, 4)
-row(70, "Game:", "Lumber Tycoon 3")
+row(70, "Game:", "Lumber Tycoon 2")
 row(88, "Created by:", "Mystic")
 
 local updates = card(0, TOP_ROW_H + 6, PAGE_W, PAGE_H - TOP_ROW_H - 6)
@@ -4256,7 +4277,7 @@ text(
 	49,
 	PAGE_W - 46,
 	12,
-	"<i>A completely redesigned Evian Hub, built for the LT3 community!</i>",
+	"<i>A completely redesigned Evian Hub, built for the LT2 community!</i>",
 	10,
 	GREY
 )
