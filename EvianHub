@@ -1,6 +1,7 @@
 -- EVIAN HUB: mobile-friendly window + Player section (LocalScript)
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local TextService = game:GetService("TextService")
@@ -677,11 +678,161 @@ local PlayerControlValues = {
 	HardDragger = false,
 }
 
--- Walkspeed applies to the local character, stays applied when altered by game
--- scripts/seats, and is reapplied after respawning.
 local localPlayer = Players.LocalPlayer
 local activeWalkspeedConn = nil
 local characterAddedConn = nil
+
+local flyEnabled = false
+local flyRenderConn = nil
+local flyStateAddedConn = nil
+
+local function getCharacterParts()
+	local character = localPlayer.Character
+	if not character then
+		return nil, nil
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not rootPart then
+		return character, nil
+	end
+
+	return character, rootPart, humanoid
+end
+
+local function stopFlightLoop()
+	if flyRenderConn then
+		flyRenderConn:Disconnect()
+		flyRenderConn = nil
+	end
+
+	if flyStateAddedConn then
+		flyStateAddedConn:Disconnect()
+		flyStateAddedConn = nil
+	end
+
+	local _, rootPart, humanoid = getCharacterParts()
+	if humanoid then
+		humanoid.PlatformStand = false
+	end
+	if rootPart then
+		rootPart.AssemblyLinearVelocity = Vector3.zero
+		rootPart.AssemblyAngularVelocity = Vector3.zero
+	end
+end
+
+local function startFlightLoop()
+	stopFlightLoop()
+
+	local character = localPlayer.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	local rootPart = character:WaitForChild("HumanoidRootPart", 10)
+	if not humanoid or not rootPart or character ~= localPlayer.Character then
+		return
+	end
+
+	humanoid.PlatformStand = true
+
+	flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
+		if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
+			humanoid.PlatformStand = true
+		end
+	end)
+
+	flyRenderConn = RunService.RenderStepped:Connect(function()
+		if not flyEnabled then
+			return
+		end
+
+		local currentChar = localPlayer.Character
+		if not currentChar or currentChar ~= character then
+			return
+		end
+
+		local hum = currentChar:FindFirstChildOfClass("Humanoid")
+		local hrp = currentChar:FindFirstChild("HumanoidRootPart")
+		local camera = workspace.CurrentCamera
+		if not hum or not hrp or not camera then
+			return
+		end
+
+		hum.PlatformStand = true
+
+		local speed = PlayerControlValues.FlySpeed or 50
+		local moveVec = Vector3.zero
+
+		-- Touch/mobile movement uses Humanoid.MoveDirection projected onto camera axes
+		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+			if hum.MoveDirection.Magnitude > 0.01 then
+				local camLook = camera.CFrame.LookVector
+				local camRight = camera.CFrame.RightVector
+				local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
+				local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
+				moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
+			end
+		else
+			local forward = 0
+			local right = 0
+			local up = 0
+
+			if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+				forward += 1
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+				forward -= 1
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+				right += 1
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+				right -= 1
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.Space) or UserInputService:IsKeyDown(Enum.KeyCode.E) then
+				up += 1
+			end
+			if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.Q) then
+				up -= 1
+			end
+
+			if hum.MoveDirection.Magnitude > 0.01 and forward == 0 and right == 0 then
+				moveVec += camera.CFrame.LookVector * hum.MoveDirection:Dot(camera.CFrame.LookVector)
+				moveVec += camera.CFrame.RightVector * hum.MoveDirection:Dot(camera.CFrame.RightVector)
+			else
+				moveVec += camera.CFrame.LookVector * forward
+				moveVec += camera.CFrame.RightVector * right
+			end
+
+			moveVec += Vector3.new(0, up, 0)
+		end
+
+		if moveVec.Magnitude > 1 then
+			moveVec = moveVec.Unit
+		end
+
+		local lookDir = camera.CFrame.LookVector
+		local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
+		if flatLook.Magnitude > 0.001 then
+			hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatLook.Unit)
+		end
+
+		hrp.AssemblyLinearVelocity = moveVec * speed
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end)
+end
+
+local function setFlyState(active)
+	flyEnabled = active
+	if flyEnabled then
+		task.spawn(startFlightLoop)
+	else
+		stopFlightLoop()
+	end
+end
 
 local function bindHumanoidWalkspeed(humanoid)
 	if activeWalkspeedConn then
@@ -721,16 +872,25 @@ local function applyWalkspeed(value)
 	bindHumanoidWalkspeed(humanoid)
 end
 
+local function applyFlySpeed(value)
+	PlayerControlValues.FlySpeed = value
+end
+
 local function onCharacterAdded(character)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if humanoid and character == localPlayer.Character then
 		bindHumanoidWalkspeed(humanoid)
+	end
+
+	if flyEnabled then
+		task.spawn(startFlightLoop)
 	end
 end
 
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
+	stopFlightLoop()
 	if activeWalkspeedConn then
 		activeWalkspeedConn:Disconnect()
 		activeWalkspeedConn = nil
@@ -1060,7 +1220,7 @@ end
 local movementSection = playerSection(leftColumn, "Movement", 174, 1)
 
 createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34, nil, applyWalkspeed)
-createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81)
+createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81, nil, applyFlySpeed)
 createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128)
 
 -- Right column: toggles
@@ -4248,11 +4408,12 @@ minimizeButton.Activated:Connect(function()
 	setMenu(false)
 end)
 
----------------------------------------------------------------- FLY: visual on / off toggle only
+---------------------------------------------------------------- FLY: active flight toggle
 
 local actionActive = false
 
 local function onActionToggled(active)
+	setFlyState(active)
 end
 
 local function paintAction()
