@@ -252,54 +252,23 @@ fitToScreen()
 -- as "used by the UI" and the camera does not turn while you drag.
 -- makeDraggable returns a table whose .moved is true if the last press turned into a
 -- drag (so a drag doesn't also count as a tap).
--- Optional options.holdDuration + options.dragThreshold tune side pills so
--- quick brushes/taps don't drag, while holding or pulling deliberately moves them.
 
 local DRAG_THRESHOLD = 8 -- pixels you must move before it counts as a drag
 local KEEP_ON_SCREEN = 40 -- always leave at least this much visible
 
-local function makeDraggable(target, handle, options)
-	options = options or {}
-	local holdDuration = options.holdDuration or 0
-	local threshold = options.dragThreshold or DRAG_THRESHOLD
-
+local function makeDraggable(target, handle)
 	local state = {moved = false}
 	local dragging = false
-	local dragArmed = holdDuration <= 0
-	local holdToken = 0
 	local dragInput, startPointer, startPosition, startAbsolute, targetSize
 	local unregisterInputHandler
 
 	handle.Active = true
-
-	local function armDrag()
-		if not dragging or dragArmed then
-			return
-		end
-		dragArmed = true
-		startPosition = target.Position
-		startAbsolute = target.AbsolutePosition
-		targetSize = target.AbsoluteSize
-	end
-
-	local function finishPress()
-		holdToken += 1
-		dragging = false
-		dragArmed = holdDuration <= 0
-
-		if unregisterInputHandler then
-			unregisterInputHandler()
-			unregisterInputHandler = nil
-		end
-	end
 
 	handle.InputBegan:Connect(function(input)
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and input.UserInputType ~= Enum.UserInputType.Touch then
 			return
 		end
-
-		finishPress()
 
 		dragging = true
 		state.moved = false
@@ -308,18 +277,6 @@ local function makeDraggable(target, handle, options)
 		startPosition = target.Position
 		startAbsolute = target.AbsolutePosition
 		targetSize = target.AbsoluteSize
-
-		if holdDuration > 0 then
-			dragArmed = false
-			holdToken += 1
-			local myHold = holdToken
-
-			task.delay(holdDuration, function()
-				if dragging and holdToken == myHold and dragInput == input then
-					armDrag()
-				end
-			end)
-		end
 
 		unregisterInputHandler = registerInputHandler(function(changedInput)
 			if not dragging then
@@ -337,12 +294,7 @@ local function makeDraggable(target, handle, options)
 
 			local delta = changedInput.Position - startPointer
 
-			if not dragArmed then
-				-- If held long enough, arm immediately; otherwise ignore quick brushes
-				return
-			end
-
-			if not state.moved and delta.Magnitude < threshold then
+			if not state.moved and delta.Magnitude < DRAG_THRESHOLD then
 				return
 			end
 
@@ -369,11 +321,15 @@ local function makeDraggable(target, handle, options)
 
 		input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then
-				finishPress()
+				dragging = false
+
+				if unregisterInputHandler then
+					unregisterInputHandler()
+					unregisterInputHandler = nil
+				end
 			end
 		end)
 	end)
-
 	return state
 end
 
@@ -727,62 +683,39 @@ local activeWalkspeedConn = nil
 local characterAddedConn = nil
 
 local flyEnabled = false
-local flyStepConn = nil
-local flyAttachment = nil
-local flyLinearVelocity = nil
+local flyRenderConn = nil
+local flyStateAddedConn = nil
 
-local function clearFlyMover()
-	if flyLinearVelocity then
-		flyLinearVelocity:Destroy()
-		flyLinearVelocity = nil
+local function getCharacterParts()
+	local character = localPlayer.Character
+	if not character then
+		return nil, nil
 	end
 
-	if flyAttachment then
-		flyAttachment:Destroy()
-		flyAttachment = nil
-	end
-end
-
-local function ensureFlyMover(rootPart)
-	if flyAttachment and flyAttachment.Parent ~= rootPart then
-		clearFlyMover()
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not rootPart then
+		return character, nil
 	end
 
-	if not flyAttachment then
-		flyAttachment = create("Attachment", {
-			Name = "EvianFlyAttachment",
-		}, rootPart)
-	end
-
-	if not flyLinearVelocity then
-		flyLinearVelocity = create("LinearVelocity", {
-			Name = "EvianFlyVelocity",
-			Attachment0 = flyAttachment,
-			VelocityConstraintMode = Enum.VelocityConstraintMode.Vector,
-			RelativeTo = Enum.ActuatorRelativeTo.World,
-			ForceLimitMode = Enum.ForceLimitMode.PerAxis,
-			MaxAxesForce = Vector3.new(1e5, 1e5, 1e5),
-			VectorVelocity = Vector3.zero,
-		}, rootPart)
-	end
+	return character, rootPart, humanoid
 end
 
 local function stopFlightLoop()
-	if flyStepConn then
-		flyStepConn:Disconnect()
-		flyStepConn = nil
+	if flyRenderConn then
+		flyRenderConn:Disconnect()
+		flyRenderConn = nil
 	end
 
-	clearFlyMover()
+	if flyStateAddedConn then
+		flyStateAddedConn:Disconnect()
+		flyStateAddedConn = nil
+	end
 
-	local character = localPlayer.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-
+	local _, rootPart, humanoid = getCharacterParts()
 	if humanoid then
-		humanoid.AutoRotate = true
+		humanoid.PlatformStand = false
 	end
-
 	if rootPart then
 		rootPart.AssemblyLinearVelocity = Vector3.zero
 		rootPart.AssemblyAngularVelocity = Vector3.zero
@@ -803,10 +736,15 @@ local function startFlightLoop()
 		return
 	end
 
-	ensureFlyMover(rootPart)
-	humanoid:ChangeState(Enum.HumanoidStateType.Freefall)
+	humanoid.PlatformStand = true
 
-	flyStepConn = RunService.PreSimulation:Connect(function()
+	flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
+		if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
+			humanoid.PlatformStand = true
+		end
+	end)
+
+	flyRenderConn = RunService.RenderStepped:Connect(function()
 		if not flyEnabled then
 			return
 		end
@@ -823,19 +761,18 @@ local function startFlightLoop()
 			return
 		end
 
-		ensureFlyMover(hrp)
+		hum.PlatformStand = true
 
 		local speed = PlayerControlValues.FlySpeed or 50
 		local moveVec = Vector3.zero
 
+		-- Touch/mobile movement uses Humanoid.MoveDirection projected onto camera axes
 		if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
 			if hum.MoveDirection.Magnitude > 0.01 then
 				local camLook = camera.CFrame.LookVector
 				local camRight = camera.CFrame.RightVector
-				local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
-				local flatRight = Vector3.new(camRight.X, 0, camRight.Z)
-				local forwardAmt = flatLook.Magnitude > 0.001 and hum.MoveDirection:Dot(flatLook.Unit) or 0
-				local rightAmt = flatRight.Magnitude > 0.001 and hum.MoveDirection:Dot(flatRight.Unit) or 0
+				local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
+				local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
 				moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
 			end
 		else
@@ -877,7 +814,13 @@ local function startFlightLoop()
 			moveVec = moveVec.Unit
 		end
 
-		flyLinearVelocity.VectorVelocity = moveVec * speed
+		local lookDir = camera.CFrame.LookVector
+		local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
+		if flatLook.Magnitude > 0.001 then
+			hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flatLook.Unit)
+		end
+
+		hrp.AssemblyLinearVelocity = moveVec * speed
 		hrp.AssemblyAngularVelocity = Vector3.zero
 	end)
 end
@@ -1365,7 +1308,7 @@ create("UIListLayout", {
 local visualsColumns = create("Frame", {
 	Name = "Columns",
 	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	AutomaticSize = Enum.AutomaticSize.Y,
 	BackgroundTransparency = 1,
 }, visualsScroll)
 
@@ -2147,7 +2090,7 @@ local function buildBuildingPage()
 	local columns = create("Frame", {
 		Name = "Columns",
 		Size = UDim2.new(1, 0, 0, 0),
-		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundTransparency = 1,
 		LayoutOrder = 1,
 	}, scroll)
@@ -2163,7 +2106,7 @@ local function buildBuildingPage()
 		local frame = create("Frame", {
 			Name = "Column" .. order,
 			Size = UDim2.new(0.5, -4, 0, 0),
-			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 			LayoutOrder = order,
 		}, columns)
@@ -4412,9 +4355,8 @@ end
 local menuPill = makePill("MenuPill", "EVIAN HUB", 0, PILL_MARGIN)
 local actionPill = makePill("ActionPill", "FLY", 1, -PILL_MARGIN)
 
-local pillDragOptions = {holdDuration = 0.12, dragThreshold = 14}
-local menuPillDrag = makeDraggable(menuPill, menuPill, pillDragOptions)
-local actionPillDrag = makeDraggable(actionPill, actionPill, pillDragOptions)
+local menuPillDrag = makeDraggable(menuPill, menuPill)
+local actionPillDrag = makeDraggable(actionPill, actionPill)
 
 ---------------------------------------------------------------- EVIAN HUB: shows / hides the main window
 
