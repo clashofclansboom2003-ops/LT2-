@@ -689,6 +689,9 @@ local PlayerControlValues = {
 
 local localPlayer = Players.LocalPlayer
 local activeWalkspeedConn = nil
+local activeJumpHumanoid = nil
+local activeJumpPowerConn = nil
+local activeJumpModeConn = nil
 local characterAddedConn = nil
 
 local flyEnabled = false
@@ -900,14 +903,80 @@ local function applyWalkspeed(value)
 	bindHumanoidWalkspeed(humanoid)
 end
 
+local function unbindHumanoidJump()
+	if activeJumpPowerConn then
+		activeJumpPowerConn:Disconnect()
+		activeJumpPowerConn = nil
+	end
+	if activeJumpModeConn then
+		activeJumpModeConn:Disconnect()
+		activeJumpModeConn = nil
+	end
+	activeJumpHumanoid = nil
+end
+
+local function enforceJumpSettings()
+	local humanoid = activeJumpHumanoid
+	if not humanoid or not humanoid.Parent or humanoid.Parent ~= localPlayer.Character then
+		return
+	end
+
+	-- The existing slider uses 50 as its default, matching Roblox's normal JumpPower.
+	if not humanoid.UseJumpPower then
+		humanoid.UseJumpPower = true
+	end
+	if humanoid.JumpPower ~= PlayerControlValues.JumpHeight then
+		humanoid.JumpPower = PlayerControlValues.JumpHeight
+	end
+end
+
+local function bindHumanoidJump(humanoid)
+	if activeJumpHumanoid == humanoid then
+		enforceJumpSettings()
+		return
+	end
+
+	unbindHumanoidJump()
+	if not humanoid or not humanoid.Parent or humanoid.Parent ~= localPlayer.Character then
+		return
+	end
+
+	activeJumpHumanoid = humanoid
+	local function reapplyIfChanged()
+		if activeJumpHumanoid == humanoid and humanoid.Parent == localPlayer.Character
+			and (not humanoid.UseJumpPower or humanoid.JumpPower ~= PlayerControlValues.JumpHeight) then
+			task.defer(function()
+				if activeJumpHumanoid == humanoid then
+					enforceJumpSettings()
+				end
+			end)
+		end
+	end
+
+	activeJumpPowerConn = humanoid:GetPropertyChangedSignal("JumpPower"):Connect(reapplyIfChanged)
+	activeJumpModeConn = humanoid:GetPropertyChangedSignal("UseJumpPower"):Connect(reapplyIfChanged)
+	enforceJumpSettings()
+end
+
+local function applyJumpHeight(value)
+	PlayerControlValues.JumpHeight = value
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	bindHumanoidJump(humanoid)
+end
+
 local function applyFlySpeed(value)
 	PlayerControlValues.FlySpeed = value
 end
 
 local function onCharacterAdded(character)
 	local humanoid = character:WaitForChild("Humanoid", 10)
+	if not characterAddedConn then
+		return
+	end
 	if humanoid and character == localPlayer.Character then
 		bindHumanoidWalkspeed(humanoid)
+		bindHumanoidJump(humanoid)
 	end
 
 	if flyEnabled and character == localPlayer.Character then
@@ -925,6 +994,7 @@ gui.Destroying:Connect(function()
 		activeWalkspeedConn:Disconnect()
 		activeWalkspeedConn = nil
 	end
+	unbindHumanoidJump()
 	if characterAddedConn then
 		characterAddedConn:Disconnect()
 		characterAddedConn = nil
@@ -932,7 +1002,7 @@ gui.Destroying:Connect(function()
 end)
 
 if localPlayer.Character then
-	bindHumanoidWalkspeed(localPlayer.Character:FindFirstChildOfClass("Humanoid"))
+	task.spawn(onCharacterAdded, localPlayer.Character)
 end
 
 local playerPage = pages.Player
@@ -1251,7 +1321,7 @@ local movementSection = playerSection(leftColumn, "Movement", 174, 1)
 
 createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34, nil, applyWalkspeed)
 createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81, nil, applyFlySpeed)
-createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128)
+createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128, nil, applyJumpHeight)
 
 -- Right column: toggles
 local movementToggleSection = playerSection(rightColumn, "Movement Toggles", 84, 1)
