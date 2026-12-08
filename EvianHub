@@ -1014,6 +1014,90 @@ local infiniteJumpConn = UserInputService.JumpRequest:Connect(function()
 	rootPart.AssemblyLinearVelocity = Vector3.new(velocity.X, jumpSpeed, velocity.Z)
 end)
 
+local sitHumanoid = nil
+local previousSeatedEnabled = nil
+local sitPropertyConn = nil
+local sitStateEnabledConn = nil
+
+local function unbindDisableSits()
+	if sitPropertyConn then
+		sitPropertyConn:Disconnect()
+		sitPropertyConn = nil
+	end
+	if sitStateEnabledConn then
+		sitStateEnabledConn:Disconnect()
+		sitStateEnabledConn = nil
+	end
+
+	local humanoid, previous = sitHumanoid, previousSeatedEnabled
+	sitHumanoid, previousSeatedEnabled = nil, nil
+	if humanoid and humanoid.Parent and previous ~= nil then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, previous)
+	end
+end
+
+local function enforceDisableSits()
+	local humanoid = sitHumanoid
+	if not PlayerControlValues.DisableSits or not humanoid
+		or humanoid.Parent ~= localPlayer.Character then
+		return
+	end
+
+	if humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+	end
+	if humanoid.Sit then
+		humanoid.Sit = false
+	end
+	if humanoid:GetState() == Enum.HumanoidStateType.Seated then
+		humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+	end
+end
+
+local function bindDisableSits(humanoid)
+	if sitHumanoid == humanoid then
+		enforceDisableSits()
+		return
+	end
+
+	unbindDisableSits()
+	if not PlayerControlValues.DisableSits or not humanoid
+		or humanoid.Parent ~= localPlayer.Character then
+		return
+	end
+
+	sitHumanoid = humanoid
+	previousSeatedEnabled = humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated)
+	local function reapply()
+		task.defer(function()
+			if sitHumanoid == humanoid then
+				enforceDisableSits()
+			end
+		end)
+	end
+
+	sitPropertyConn = humanoid:GetPropertyChangedSignal("Sit"):Connect(function()
+		if humanoid.Sit then
+			reapply()
+		end
+	end)
+	sitStateEnabledConn = humanoid.StateEnabledChanged:Connect(function(state, enabled)
+		if state == Enum.HumanoidStateType.Seated and enabled then
+			reapply()
+		end
+	end)
+	enforceDisableSits()
+end
+
+local function applyDisableSits(enabled)
+	if not enabled then
+		unbindDisableSits()
+		return
+	end
+	local character = localPlayer.Character
+	bindDisableSits(character and character:FindFirstChildOfClass("Humanoid"))
+end
+
 local function onCharacterAdded(character)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not characterAddedConn then
@@ -1022,6 +1106,7 @@ local function onCharacterAdded(character)
 	if humanoid and character == localPlayer.Character then
 		bindHumanoidWalkspeed(humanoid)
 		bindHumanoidJump(humanoid)
+		bindDisableSits(humanoid)
 	end
 
 	if flyEnabled and character == localPlayer.Character then
@@ -1041,6 +1126,7 @@ gui.Destroying:Connect(function()
 		activeWalkspeedConn = nil
 	end
 	unbindHumanoidJump()
+	unbindDisableSits()
 	if characterAddedConn then
 		characterAddedConn:Disconnect()
 		characterAddedConn = nil
@@ -1290,7 +1376,7 @@ end
 
 ---------------------------------------------------------------- Player toggles
 
-local function createPlayerToggle(parent, title, key, default, y)
+local function createPlayerToggle(parent, title, key, default, y, onChanged)
 	local row = create("TextButton", {
 		Name = key .. "Toggle",
 		Position = UDim2.fromOffset(10, y),
@@ -1354,6 +1440,9 @@ local function createPlayerToggle(parent, title, key, default, y)
 	row.Activated:Connect(function()
 		PlayerControlValues[key] = not PlayerControlValues[key]
 		paintToggle()
+		if onChanged then
+			onChanged(PlayerControlValues[key])
+		end
 	end)
 
 	PlayerControlValues[key] = default
@@ -1373,7 +1462,7 @@ createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128
 local movementToggleSection = playerSection(rightColumn, "Movement Toggles", 84, 1)
 
 createPlayerToggle(movementToggleSection, "Infinite Jump", "InfiniteJump", false, 28)
-createPlayerToggle(movementToggleSection, "Disable Sits", "DisableSits", false, 54)
+createPlayerToggle(movementToggleSection, "Disable Sits", "DisableSits", false, 54, applyDisableSits)
 
 local toolsSection = playerSection(rightColumn, "Tools", 84, 2)
 
