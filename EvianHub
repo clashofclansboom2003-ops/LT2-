@@ -259,6 +259,7 @@ local function makeDraggable(target, handle)
 	local state = {moved = false}
 	local dragging = false
 	local dragInput, startPointer, startPosition, startAbsolute, targetSize
+	local unregisterInputHandler
 
 	handle.Active = true
 
