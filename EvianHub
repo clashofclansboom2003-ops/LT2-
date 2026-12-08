@@ -665,9 +665,6 @@ end)
 --   right = Movement Toggles + Tools
 -- If you add more controls later, the page scrolls automatically.
 
--- These values only control the interface for now.
--- They do not change the player's actual movement or tools.
-
 local PlayerControlValues = {
 	Walkspeed = 16,
 	FlySpeed = 50,
@@ -680,37 +677,72 @@ local PlayerControlValues = {
 	HardDragger = false,
 }
 
--- Walkspeed is the first live Player feature.
--- It applies to the local character and is reapplied after respawning.
+-- Walkspeed applies to the local character, stays applied when altered by game
+-- scripts/seats, and is reapplied after respawning.
 local localPlayer = Players.LocalPlayer
+local activeWalkspeedConn = nil
+local characterAddedConn = nil
+
+local function bindHumanoidWalkspeed(humanoid)
+	if activeWalkspeedConn then
+		activeWalkspeedConn:Disconnect()
+		activeWalkspeedConn = nil
+	end
+
+	if not humanoid then
+		return
+	end
+
+	local targetSpeed = PlayerControlValues.Walkspeed
+	if humanoid.WalkSpeed ~= targetSpeed then
+		humanoid.WalkSpeed = targetSpeed
+	end
+
+	activeWalkspeedConn = humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+		local desired = PlayerControlValues.Walkspeed
+		if humanoid.Parent and humanoid.WalkSpeed ~= desired then
+			task.defer(function()
+				if humanoid.Parent and humanoid.WalkSpeed ~= desired then
+					humanoid.WalkSpeed = desired
+				end
+			end)
+		end
+	end)
+end
 
 local function applyWalkspeed(value)
+	PlayerControlValues.Walkspeed = value
 	local character = localPlayer.Character
 	if not character then
 		return
 	end
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if humanoid then
-		humanoid.WalkSpeed = value
-	end
+	bindHumanoidWalkspeed(humanoid)
 end
 
-local function applyWalkspeedToCharacter(character)
+local function onCharacterAdded(character)
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if humanoid and character == localPlayer.Character then
-		humanoid.WalkSpeed = PlayerControlValues.Walkspeed
+		bindHumanoidWalkspeed(humanoid)
 	end
 end
 
-local playerCharacterAddedConnection = localPlayer.CharacterAdded:Connect(applyWalkspeedToCharacter)
+characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
-	playerCharacterAddedConnection:Disconnect()
+	if activeWalkspeedConn then
+		activeWalkspeedConn:Disconnect()
+		activeWalkspeedConn = nil
+	end
+	if characterAddedConn then
+		characterAddedConn:Disconnect()
+		characterAddedConn = nil
+	end
 end)
 
 if localPlayer.Character then
-	applyWalkspeed(PlayerControlValues.Walkspeed)
+	bindHumanoidWalkspeed(localPlayer.Character:FindFirstChildOfClass("Humanoid"))
 end
 
 local playerPage = pages.Player
@@ -1848,48 +1880,28 @@ createWoodToggle(worldToolsSection, "View Lone Cave", "ViewLoneCave", 66)
 
 ---------------------------------------------------------------- Building page
 -- INTERFACE ONLY (prototype). Nothing is saved, previewed or built.
---
--- Working now:
---   * Property Owner + Wood Owner dropdowns (lists the players in the server,
---     scrollable, and the two choices are completely independent)
---   * File Name text box (keeps exactly what you type)
---   * Save Base (warns if the name is empty, otherwise shows a prototype message)
---   * Load Preview switch (only changes the switch and ON/OFF text)
---   * Build Base (opens the Confirm Build prompt; Cancel and Confirm both work)
---
--- Prototype only: no base file is saved, no preview is shown, nothing is built.
--- Put your own game logic inside the hook functions at the top of buildBuildingPage.
--- Everything lives inside one function so it doesn't use up top-level variables.
 
 local function buildBuildingPage()
 	local page = pages.Building
 
 	local BuildingValues = {
-		PropertyOwner = nil, -- selected player's name, nil = nothing selected
+		PropertyOwner = nil,
 		WoodOwner = nil,
 		FileName = "",
 		LoadPreview = false,
 	}
 
-	-------------------------------------------------------- Hooks (add game logic here)
-
-	-- key = "PropertyOwner" or "WoodOwner". playerName is nil when "None" is picked.
 	local function onBuildingOwnerChanged(key, playerName)
 	end
 
-	-- Only called when the file name is not empty.
 	local function onSaveBase(fileName)
 	end
 
 	local function onLoadPreviewChanged(enabled)
 	end
 
-	-- Called when Confirm is pressed. Remove the prototype notice in the
-	-- Build Base button below once real building exists.
 	local function onBuildConfirmed()
 	end
-
-	-------------------------------------------------------- Page layout
 
 	local scroll = create("ScrollingFrame", {
 		Name = "BuildingControls",
@@ -1951,8 +1963,6 @@ local function buildBuildingPage()
 	local leftColumn = column(1)
 	local rightColumn = column(2)
 
-	-------------------------------------------------------- Dark overlays + shared look
-
 	local function makeOverlay(name, zIndex)
 		local overlay = create("TextButton", {
 			Name = name,
@@ -1977,7 +1987,7 @@ local function buildBuildingPage()
 			Size = UDim2.fromOffset(width, height),
 			BackgroundColor3 = PANEL,
 			BorderSizePixel = 0,
-			Active = true, -- taps on the panel never reach the overlay behind it
+			Active = true,
 		}, parent)
 
 		corner(panel, 12)
@@ -1991,12 +2001,8 @@ local function buildBuildingPage()
 		return panel
 	end
 
-	-------------------------------------------------------- Player picker (dropdown list)
-	-- The list opens as a small panel in the middle of the window, so it can never
-	-- run off the screen or get cut off by the scrolling page.
-
-	local ownerFields = {} -- key -> text label inside the dropdown button
-	local activeKey = nil -- which dropdown is open right now
+	local ownerFields = {}
+	local activeKey = nil
 
 	local pickerOverlay = makeOverlay("OwnerPickerOverlay", 55)
 	local pickerPanel = makePanel(pickerOverlay, 280, 176)
@@ -2109,8 +2115,6 @@ local function buildBuildingPage()
 		end)
 	end
 
-	-- Rebuilds the list from the players currently in the server.
-	-- "leaving" is a player who is just about to go, so they are left out.
 	local function refreshPicker(leaving)
 		if not activeKey then
 			return
@@ -2149,7 +2153,7 @@ local function buildBuildingPage()
 		pickerOverlay.Visible = true
 	end
 
-	pickerOverlay.Activated:Connect(closePicker) -- tap outside the list to close it
+	pickerOverlay.Activated:Connect(closePicker)
 
 	Players.PlayerAdded:Connect(function()
 		refreshPicker()
@@ -2166,8 +2170,6 @@ local function buildBuildingPage()
 
 		refreshPicker(leaving)
 	end)
-
-	-------------------------------------------------------- Dialog (confirmation + notices)
 
 	local dialogOverlay = makeOverlay("BuildingDialogOverlay", 60)
 	local dialogPanel = makePanel(dialogOverlay, 320, 150)
@@ -2215,7 +2217,6 @@ local function buildBuildingPage()
 		end
 	end
 
-	-- primary = gradient button (Confirm / OK), not primary = dark outlined button (Cancel)
 	local function addDialogButton(text, primary, order, callback)
 		local holder = create("Frame", {
 			Size = UDim2.fromOffset(122, 36),
@@ -2289,7 +2290,6 @@ local function buildBuildingPage()
 		end)
 	end
 
-	-- buttons = list of {text = "...", primary = true/false, callback = function}
 	local function showDialog(title, message, buttons)
 		closeDialog()
 
@@ -2302,8 +2302,6 @@ local function buildBuildingPage()
 
 		dialogOverlay.Visible = true
 	end
-
-	-------------------------------------------------------- Reusable controls
 
 	local function createOwnerDropdown(parent, title, key, labelY)
 		label(parent, {
@@ -2340,7 +2338,6 @@ local function buildBuildingPage()
 			Text = "",
 		})
 
-		-- Little down arrow made from two bars
 		local arrowLeft = box(button, 0, 0, 8, 2, WHITE, 1, 45)
 		arrowLeft.Position = UDim2.new(1, -22, 0.5, 0)
 
@@ -2385,7 +2382,6 @@ local function buildBuildingPage()
 
 		gradient(stroke, 0)
 
-		-- Pressed state: shrinks slightly and fills yellow while your finger is down
 		local info = TweenInfo.new(0.1, Enum.EasingStyle.Quad)
 
 		local function press()
@@ -2492,7 +2488,6 @@ local function buildBuildingPage()
 			stateText.TextColor3 = active and GREEN or GREY
 		end
 
-		-- Activated works for both touch taps and mouse clicks
 		row.Activated:Connect(function()
 			BuildingValues[key] = not BuildingValues[key]
 			paint()
@@ -2502,14 +2497,10 @@ local function buildBuildingPage()
 		paint()
 	end
 
-	-------------------------------------------------------- Section 1: Ownership
-
 	local ownershipSection = playerSection(leftColumn, "Ownership", 146, 1)
 
 	createOwnerDropdown(ownershipSection, "Select Property Owner", "PropertyOwner", 30)
 	createOwnerDropdown(ownershipSection, "Select Wood Owner", "WoodOwner", 86)
-
-	-------------------------------------------------------- Section 2: Base Management
 
 	local baseSection = playerSection(rightColumn, "Base Management", 146, 1)
 
@@ -2534,7 +2525,7 @@ local function buildBuildingPage()
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		PlaceholderText = "Enter base name...",
 		PlaceholderColor3 = GREY,
-		ClearTextOnFocus = false, -- never wipes what the player already typed
+		ClearTextOnFocus = false,
 		ClipsDescendants = true,
 		Text = "",
 	}, baseSection)
@@ -2598,8 +2589,6 @@ local function buildBuildingPage()
 
 			if name == "" then
 				setSaveStatus("Warning: enter a file name before saving.", RED)
-
-				-- Flash the box red so it is obvious what is missing
 				fileStroke.Color = RED
 
 				task.delay(1.2, function()
@@ -2610,13 +2599,9 @@ local function buildBuildingPage()
 			end
 
 			onSaveBase(name)
-
-			-- Nothing is really saved yet, so say so
 			setSaveStatus("Prototype only: nothing was saved.", YELLOW)
 		end
 	)
-
-	-------------------------------------------------------- Section 3: Building Controls
 
 	local controlsSection = playerSection(scroll, "Building Controls", 74, 2)
 
@@ -2637,7 +2622,6 @@ local function buildBuildingPage()
 		UDim2.new(0.5, 4, 0, 32),
 		UDim2.new(0.5, -16, 0, 30),
 		function()
-			-- Never builds straight away: always asks first
 			showDialog(
 				"Confirm Build",
 				"Are you sure you want to build this base?",
@@ -2666,25 +2650,10 @@ buildBuildingPage()
 
 ---------------------------------------------------------------- Vehicles page
 -- INTERFACE ONLY (prototype). Nothing is applied to a real vehicle.
---
--- Working now (interface only):
---   * Vehicle Speed slider (touch + mouse, 1 to 250, starts at 1, shows its value)
---   * Pick Colour dropdown (18 colours with a swatch beside each, scrollable,
---     the chosen colour and its swatch show on the dropdown)
---   * Flip Car and Start Spawn buttons (pressed look, fire once per tap/click)
---
--- Not implemented: speed is not applied, the car is not flipped, the colour is
--- not applied and no vehicle is spawned. Put your own game logic inside the hook
--- functions at the top of buildVehiclesPage.
--- Everything lives inside one function so it doesn't use up top-level variables.
 
 local function buildVehiclesPage()
 	local page = pages.Vehicles
 
-	-- Colours a vehicle can spawn as in Lumber Tycoon 2 (from the LT2 wiki).
-	-- "brick" is the Roblox BrickColor name used for the preview swatch. If Roblox
-	-- doesn't recognise that name, "fallback" (an approximate colour) is used instead,
-	-- so previews are close to the real colours but not guaranteed exact.
 	local VEHICLE_COLORS = {
 		{name = "Medium Stone Grey", brick = "Medium stone grey", fallback = "#A3A2A5"},
 		{name = "Dark Red", brick = "Dark red", fallback = "#7B2E2F"},
@@ -2722,26 +2691,20 @@ local function buildVehiclesPage()
 
 	local VehicleValues = {
 		VehicleSpeed = 1,
-		ColorIndex = 1, -- Medium Stone Grey
+		ColorIndex = 1,
 	}
-
-	-------------------------------------------------------- Hooks (add game logic here)
 
 	local function onVehicleSpeedChanged(value)
 	end
 
-	-- Called when Flip Car is pressed (once per tap/click, not while held).
 	local function onFlipCar()
 	end
 
 	local function onVehicleColorChanged(colorName, color)
 	end
 
-	-- Called when Start Spawn is pressed (once per tap/click, not while held).
 	local function onStartSpawn(colorName, color)
 	end
-
-	-------------------------------------------------------- Page layout
 
 	local scroll = create("ScrollingFrame", {
 		Name = "VehicleControls",
@@ -2768,10 +2731,6 @@ local function buildVehiclesPage()
 
 	local section = playerSection(scroll, "Vehicle Controls", 146, 1)
 
-	-------------------------------------------------------- Colour picker (dropdown list)
-	-- The list opens as a small panel in the middle of the window, so it can never
-	-- run off the screen or get cut off by the scrolling page.
-
 	local PICKER_ROW_H = 32
 
 	local pickerOverlay = create("TextButton", {
@@ -2794,7 +2753,7 @@ local function buildVehiclesPage()
 		Size = UDim2.fromOffset(280, 190),
 		BackgroundColor3 = PANEL,
 		BorderSizePixel = 0,
-		Active = true, -- taps on the panel never reach the overlay behind it
+		Active = true,
 	}, pickerOverlay)
 
 	corner(pickerPanel, 12)
@@ -2841,7 +2800,7 @@ local function buildVehiclesPage()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, pickerList)
 
-	local pickerRows = {} -- index -> {text, dot}
+	local pickerRows = {}
 
 	local function closePicker()
 		pickerOverlay.Visible = false
@@ -2855,8 +2814,6 @@ local function buildVehiclesPage()
 			row.dot.Visible = selected
 		end
 	end
-
-	-------------------------------------------------------- Slider: Vehicle Speed
 
 	label(section, {
 		Position = UDim2.fromOffset(12, 32),
@@ -2990,8 +2947,6 @@ local function buildVehiclesPage()
 
 	updateSpeed(VehicleValues.VehicleSpeed)
 
-	-------------------------------------------------------- Dropdown: Pick Colour
-
 	label(section, {
 		Position = UDim2.fromOffset(12, 88),
 		Size = UDim2.new(0.5, -18, 0, 20),
@@ -3017,7 +2972,6 @@ local function buildVehiclesPage()
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	}, colorButton)
 
-	-- Preview of the selected colour
 	local colorSwatch = create("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 8, 0.5, 0),
@@ -3043,7 +2997,6 @@ local function buildVehiclesPage()
 		Text = VEHICLE_COLORS[1].name,
 	})
 
-	-- Little down arrow made from two bars
 	local arrowLeft = box(colorButton, 0, 0, 8, 2, WHITE, 1, 45)
 	arrowLeft.Position = UDim2.new(1, -22, 0.5, 0)
 
@@ -3057,7 +3010,6 @@ local function buildVehiclesPage()
 		colorName.Text = def.name
 	end
 
-	-- Build the list once: a swatch, the colour name and a dot on the chosen one
 	for index, def in ipairs(VEHICLE_COLORS) do
 		local row = create("TextButton", {
 			Name = def.name .. "Option",
@@ -3136,7 +3088,6 @@ local function buildVehiclesPage()
 	colorButton.Activated:Connect(function()
 		paintPickerRows()
 
-		-- Scroll so the chosen colour is in view
 		local wanted = (VehicleValues.ColorIndex - 1) * PICKER_ROW_H
 		local maxScroll = math.max(0, #VEHICLE_COLORS * PICKER_ROW_H - pickerList.AbsoluteSize.Y)
 
@@ -3144,9 +3095,7 @@ local function buildVehiclesPage()
 		pickerOverlay.Visible = true
 	end)
 
-	pickerOverlay.Activated:Connect(closePicker) -- tap outside the list to close it
-
-	-------------------------------------------------------- Buttons: Flip Car + Start Spawn
+	pickerOverlay.Activated:Connect(closePicker)
 
 	local function createActionButton(title, position, callback)
 		local holder = create("Frame", {
@@ -3179,7 +3128,6 @@ local function buildVehiclesPage()
 
 		gradient(stroke, 0)
 
-		-- Pressed state: shrinks slightly and fills yellow while your finger is down
 		local info = TweenInfo.new(0.1, Enum.EasingStyle.Quad)
 
 		local function press()
@@ -3202,7 +3150,6 @@ local function buildVehiclesPage()
 		button.MouseButton1Up:Connect(release)
 		button.MouseLeave:Connect(release)
 
-		-- Activated fires once per tap/click, so holding the button doesn't repeat it
 		button.Activated:Connect(callback)
 	end
 
@@ -3220,15 +3167,6 @@ buildVehiclesPage()
 
 ---------------------------------------------------------------- Automation page
 -- INTERFACE ONLY (prototype). Neither feature does anything yet.
---
--- Working now (interface only):
---   * Auto Rejoin and Auto Execute switches: both start OFF, animate between
---     grey (OFF) and green (ON) and show ON/OFF text.
---
--- Not implemented: no rejoin is attempted after a disconnect and no script is
--- executed. Put your own game logic inside the two hook functions at the top
--- of buildAutomationPage.
--- Everything lives inside one function so it doesn't use up top-level variables.
 
 local function buildAutomationPage()
 	local page = pages.Automation
@@ -3238,20 +3176,11 @@ local function buildAutomationPage()
 		AutoExecute = false,
 	}
 
-	-------------------------------------------------------- Hooks (add game logic here)
-
-	-- Called every time Auto Rejoin is switched. enabled = true (ON) or false (OFF).
-	-- When you build this, cap the number of rejoin attempts so it can't loop forever.
 	local function onAutoRejoinChanged(enabled)
 	end
 
-	-- Called every time Auto Execute is switched. enabled = true (ON) or false (OFF).
-	-- When you build this, remember what already ran so the same script isn't
-	-- executed again when it isn't needed.
 	local function onAutoExecuteChanged(enabled)
 	end
-
-	-------------------------------------------------------- Page layout
 
 	local scroll = create("ScrollingFrame", {
 		Name = "AutomationControls",
@@ -3278,9 +3207,6 @@ local function buildAutomationPage()
 
 	local section = playerSection(scroll, "Automation", 72, 1)
 
-	-------------------------------------------------------- Toggle
-
-	-- Both labels use the same width so the two switches line up the same way.
 	local labelW = 0
 
 	for _, title in ipairs({"Auto Rejoin", "Auto Execute"}) do
@@ -3334,7 +3260,6 @@ local function buildAutomationPage()
 
 		corner(switchKnob, 8)
 
-		-- Shows the current state in words: ON (green) or OFF (grey)
 		local stateText = label(row, {
 			Position = UDim2.fromOffset(switchX + 48, 0),
 			Size = UDim2.new(1, -(switchX + 48), 1, 0),
@@ -3367,7 +3292,6 @@ local function buildAutomationPage()
 			stateText.TextColor3 = active and GREEN or GREY
 		end
 
-		-- Activated works for both touch taps and mouse clicks
 		row.Activated:Connect(function()
 			AutomationValues[key] = not AutomationValues[key]
 			paint()
@@ -3390,35 +3314,17 @@ buildAutomationPage()
 
 ---------------------------------------------------------------- Utilities page
 -- INTERFACE ONLY (prototype). None of these controls does its real job yet.
---
--- Working now (interface only):
---   * Every button has a pressed look and calls an empty hook function
---   * Teleport to Player dropdown lists the other players in the server,
---     scrolls, and shows the chosen name (it does not teleport anyone)
---   * Anti-AFK and Coordinate Display switches (grey OFF / green ON, animated)
---   * Teleport to Saved Position warns if Save Position hasn't been pressed first
---   * Copy Job ID and Copy Coordinates show a short "not copied" message
---
--- Not implemented: no server info or player list is shown, no server hop, nothing
--- is copied (a normal LocalScript can't write to the clipboard), no position is
--- saved, nobody is teleported, Anti-AFK does nothing, no coordinates are shown
--- and the object scanner doesn't open. Put your own game logic inside the hook
--- functions at the top of buildUtilitiesPage.
--- Everything lives inside one function so it doesn't use up top-level variables.
 
 local function buildUtilitiesPage()
 	local page = pages.Utilities
 
 	local UtilityValues = {
-		TeleportTarget = nil, -- selected player's name, nil = "Select Player"
-		PositionSaved = false, -- interface flag only: real code should store the position too
+		TeleportTarget = nil,
+		PositionSaved = false,
 		AntiAFK = false,
 		CoordinateDisplay = false,
 	}
 
-	-------------------------------------------------------- Hooks (add game logic here)
-
-	-- Server Tools
 	local function onServerInformation()
 	end
 
@@ -3431,8 +3337,6 @@ local function buildUtilitiesPage()
 	local function onPlayerList()
 	end
 
-	-- Teleport Tools
-	-- playerName = the player chosen in the dropdown
 	local function onTeleportToPlayer(playerName)
 	end
 
@@ -3442,7 +3346,6 @@ local function buildUtilitiesPage()
 	local function onTeleportToSavedPosition()
 	end
 
-	-- Convenience
 	local function onAntiAFKChanged(enabled)
 	end
 
@@ -3454,8 +3357,6 @@ local function buildUtilitiesPage()
 
 	local function onObjectScanner()
 	end
-
-	-------------------------------------------------------- Page layout
 
 	local scroll = create("ScrollingFrame", {
 		Name = "UtilitiesControls",
@@ -3485,7 +3386,6 @@ local function buildUtilitiesPage()
 	local teleportSection = playerSection(scroll, "Teleport Tools", 142, 2)
 	local convenienceSection = playerSection(scroll, "Convenience", 110, 3)
 
-	-- Two cells per row: left and right
 	local CELL_W = UDim2.new(0.5, -18, 0, 30)
 
 	local function leftCell(y)
@@ -3496,10 +3396,6 @@ local function buildUtilitiesPage()
 		return UDim2.new(0.5, 6, 0, y)
 	end
 
-	-------------------------------------------------------- Buttons
-
-	-- Same look as the other tabs: gradient outline, yellow fill while pressed.
-	-- callback receives the button so it can show a short message on it.
 	local function createButton(parent, title, position, size, callback)
 		local holder = create("Frame", {
 			Name = title:gsub("[%s%-]+", "") .. "Button",
@@ -3553,7 +3449,6 @@ local function buildUtilitiesPage()
 		button.MouseButton1Up:Connect(release)
 		button.MouseLeave:Connect(release)
 
-		-- Activated fires once per tap/click, so holding the button doesn't repeat it
 		button.Activated:Connect(function()
 			callback(button)
 		end)
@@ -3561,7 +3456,6 @@ local function buildUtilitiesPage()
 		return button
 	end
 
-	-- Briefly shows a message on a button, then puts its normal text back
 	local flashTokens = {}
 
 	local function flashButton(button, title, message)
@@ -3578,8 +3472,6 @@ local function buildUtilitiesPage()
 			end
 		end)
 	end
-
-	-------------------------------------------------------- Toggles
 
 	local function createToggle(parent, title, key, position, callback)
 		local row = create("TextButton", {
@@ -3630,7 +3522,6 @@ local function buildUtilitiesPage()
 
 		corner(switchKnob, 8)
 
-		-- Shows the current state in words: ON (green) or OFF (grey)
 		local stateText = label(row, {
 			Position = UDim2.fromOffset(switchX + 46, 0),
 			Size = UDim2.new(1, -(switchX + 46), 1, 0),
@@ -3663,7 +3554,6 @@ local function buildUtilitiesPage()
 			stateText.TextColor3 = active and GREEN or GREY
 		end
 
-		-- Activated works for both touch taps and mouse clicks
 		row.Activated:Connect(function()
 			UtilityValues[key] = not UtilityValues[key]
 			paint()
@@ -3672,10 +3562,6 @@ local function buildUtilitiesPage()
 
 		paint()
 	end
-
-	-------------------------------------------------------- Player picker (dropdown list)
-	-- The list opens as a small panel in the middle of the window, so it can never
-	-- run off the screen or get cut off by the scrolling page.
 
 	local PICKER_ROW_H = 32
 
@@ -3699,7 +3585,7 @@ local function buildUtilitiesPage()
 		Size = UDim2.fromOffset(280, 176),
 		BackgroundColor3 = PANEL,
 		BorderSizePixel = 0,
-		Active = true, -- taps on the panel never reach the overlay behind it
+		Active = true,
 	}, pickerOverlay)
 
 	corner(pickerPanel, 12)
@@ -3747,7 +3633,7 @@ local function buildUtilitiesPage()
 	}, pickerList)
 
 	local pickerOpen = false
-	local targetText -- the text inside the dropdown button (set below)
+	local targetText
 
 	local function paintTarget()
 		local name = UtilityValues.TeleportTarget
@@ -3819,8 +3705,6 @@ local function buildUtilitiesPage()
 		end)
 	end
 
-	-- Rebuilds the list from the other players in the server (you are left out).
-	-- "leaving" is a player who is just about to go, so they are left out too.
 	local function refreshPicker(leaving)
 		if not pickerOpen then
 			return
@@ -3869,7 +3753,7 @@ local function buildUtilitiesPage()
 		pickerOverlay.Visible = true
 	end
 
-	pickerOverlay.Activated:Connect(closePicker) -- tap outside the list to close it
+	pickerOverlay.Activated:Connect(closePicker)
 
 	Players.PlayerAdded:Connect(function()
 		refreshPicker()
@@ -3883,8 +3767,6 @@ local function buildUtilitiesPage()
 
 		refreshPicker(leaving)
 	end)
-
-	-------------------------------------------------------- Section 1: Server Tools
 
 	createButton(serverSection, "Server Information", leftCell(32), CELL_W, function()
 		onServerInformation()
@@ -3902,8 +3784,6 @@ local function buildUtilitiesPage()
 	createButton(serverSection, "Player List", rightCell(68), CELL_W, function()
 		onPlayerList()
 	end)
-
-	-------------------------------------------------------- Section 2: Teleport Tools
 
 	label(teleportSection, {
 		Position = UDim2.fromOffset(12, 30),
@@ -3939,7 +3819,6 @@ local function buildUtilitiesPage()
 		Text = "",
 	})
 
-	-- Little down arrow made from two bars
 	local arrowLeft = box(targetButton, 0, 0, 8, 2, WHITE, 1, 45)
 	arrowLeft.Position = UDim2.new(1, -22, 0.5, 0)
 
@@ -3995,8 +3874,6 @@ local function buildUtilitiesPage()
 		end
 	)
 
-	-------------------------------------------------------- Section 3: Convenience
-
 	createToggle(convenienceSection, "Anti-AFK", "AntiAFK", UDim2.fromOffset(8, 32), function(enabled)
 		onAntiAFKChanged(enabled)
 	end)
@@ -4025,7 +3902,6 @@ buildUtilitiesPage()
 
 ---------------------------------------------------------------- Home page
 
--- Change this to your real invite link
 local DISCORD_LINK = "https://discord.gg/YOUR-INVITE"
 
 local home = pages.Home
@@ -4061,10 +3937,8 @@ local TOP_ROW_H = 108
 local WELCOME_W = 300
 local INFO_W = PAGE_W - WELCOME_W - 8
 
----- Welcome card
 local welcome = card(0, 0, WELCOME_W, TOP_ROW_H)
 
--- Diagonal stripes
 local function stripes(color, startAt, width, strength)
 	local layer = create("Frame", {
 		Size = UDim2.fromScale(1, 1),
@@ -4092,7 +3966,6 @@ stripes(Color3.new(0, 0, 0), 0.52, 0.09, 0.4)
 stripes(GREEN, 0.72, 0.04, 0.88)
 stripes(YELLOW, 0.83, 0.05, 0.86)
 
--- Faded diamond watermark
 local mark = box(welcome, 256, 54, 56, 56, WHITE, 6, 45)
 mark.BackgroundTransparency = 0.78
 mark.ZIndex = 2
@@ -4119,7 +3992,6 @@ text(
 text(welcome, 14, 38, 280, 14, "Your ultimate Lumber Tycoon 3 script hub.", 11, GREY)
 text(welcome, 14, 53, 280, 14, "Explore the features and enjoy your experience!", 11, GREY)
 
--- Discord button with gradient border
 local discord = create("TextButton", {
 	Position = UDim2.fromOffset(14, 71),
 	Size = UDim2.fromOffset(150, 28),
@@ -4142,8 +4014,6 @@ local discordBorder = create("UIStroke", {
 
 gradient(discordBorder, 0)
 
--- A normal Roblox script can't write to the clipboard,
--- so the button shows the link for the player to copy.
 local linkBox = create("TextBox", {
 	Position = UDim2.fromOffset(172, 77),
 	Size = UDim2.fromOffset(120, 16),
@@ -4160,14 +4030,13 @@ local linkBox = create("TextBox", {
 }, welcome)
 
 linkBox.FocusLost:Connect(function()
-	linkBox.Text = DISCORD_LINK -- undo any accidental typing
+	linkBox.Text = DISCORD_LINK
 end)
 
 discord.Activated:Connect(function()
 	linkBox.Visible = not linkBox.Visible
 end)
 
----- Hub Information card
 local info = card(WELCOME_W + 8, 0, INFO_W, TOP_ROW_H)
 
 local function row(y, name, value, color)
@@ -4203,7 +4072,6 @@ box(info, INFO_W - 56, 61, 7, 7, GREEN, 4)
 row(70, "Game:", "Lumber Tycoon 3")
 row(88, "Created by:", "Mystic")
 
----- Updates card
 local updates = card(0, TOP_ROW_H + 6, PAGE_W, PAGE_H - TOP_ROW_H - 6)
 
 text(updates, 14, 5, 400, 18, "Updates &amp; Announcements", 13, YELLOW, Enum.Font.GothamBold)
@@ -4327,7 +4195,6 @@ end
 local menuPill = makePill("MenuPill", "EVIAN HUB", 0, PILL_MARGIN)
 local actionPill = makePill("ActionPill", "FLY", 1, -PILL_MARGIN)
 
--- Both pills can be dragged anywhere; a short tap still toggles them
 local menuPillDrag = makeDraggable(menuPill, menuPill)
 local actionPillDrag = makeDraggable(actionPill, actionPill)
 
@@ -4386,7 +4253,6 @@ end)
 local actionActive = false
 
 local function onActionToggled(active)
-	-- Add flight logic here later.
 end
 
 local function paintAction()
@@ -4411,18 +4277,10 @@ actionPill.Activated:Connect(function()
 end)
 
 ---------------------------------------------------------------- Settings page
--- Real recolouring: every Evian Hub colour is mapped from the current palette to the
--- new one, and YELLOW / GREEN / CHARCOAL / PANEL / LINE are reassigned so anything
--- built or tweened later also uses the new colours.
--- Layout Mode scales the whole window (COMPACT_SCALE). Reset Window Position re-centres it.
--- Save / Load only last for this play session (a LocalScript has no permanent storage).
--- buildSettingsPage returns notify(message); other tabs can call it (shown only when
--- Notifications are ON).
 
 local function buildSettingsPage()
 	local settingsPage = pages.Settings
 
-	-- Remove the old "Settings page" placeholder text
 	for _, child in ipairs(settingsPage:GetChildren()) do
 		child:Destroy()
 	end
@@ -4430,8 +4288,6 @@ local function buildSettingsPage()
 	local COMPACT_SCALE = 0.85
 	local SAVE_ATTRIBUTE = "EvianHubSavedConfig"
 	local NEUTRAL = Color3.fromHex("#3A3E46")
-
-	---------------------------------------------------------------- Themes
 
 	local function derive(bg)
 		return bg:Lerp(WHITE, 0.04), bg:Lerp(WHITE, 0.11)
@@ -4581,17 +4437,13 @@ local function buildSettingsPage()
 		YELLOW, GREEN, CHARCOAL, PANEL, LINE = target.p, target.a, target.bg, target.panel, target.line
 	end
 
-	---------------------------------------------------------------- State
-
 	local state = {theme = "Default", p = YELLOW, a = GREEN, bg = CHARCOAL, layout = "Standard"}
-	local draft = {p = YELLOW, a = GREEN, bg = CHARCOAL} -- picker colours (applied by the button)
+	local draft = {p = YELLOW, a = GREEN, bg = CHARCOAL}
 	local notificationsOn = true
 
 	local function hexOf(color)
 		return "#" .. color:ToHex():upper()
 	end
-
-	---------------------------------------------------------------- Small helpers
 
 	local function pressEffect(button)
 		local scale = create("UIScale", {}, button)
@@ -4609,7 +4461,6 @@ local function buildSettingsPage()
 		button.MouseLeave:Connect(release)
 	end
 
-	-- Gradient (primary) or dark outlined button with a pressed state and a text flash
 	local function makeButton(parent, title, position, size, primary, onClick)
 		local frame = create("Frame", {
 			Position = position,
@@ -4702,7 +4553,6 @@ local function buildSettingsPage()
 		return api
 	end
 
-	-- Drag area for the colour picker (mouse + touch)
 	local function makeDragArea(area, onInput)
 		local dragging = false
 		local unregisterInputHandler
@@ -4736,8 +4586,6 @@ local function buildSettingsPage()
 			end
 		end)
 	end
-
-	---------------------------------------------------------------- Notifications toast
 
 	local toast = create("CanvasGroup", {
 		Name = "SettingsToast",
@@ -4797,8 +4645,6 @@ local function buildSettingsPage()
 		end)
 	end
 
-	---------------------------------------------------------------- Page + sections
-
 	local settingsScroll = create("ScrollingFrame", {
 		Name = "SettingsControls",
 		Position = UDim2.fromOffset(0, 0),
@@ -4846,8 +4692,6 @@ local function buildSettingsPage()
 	local layoutSection = settingsSection("LAYOUT", 120, 2)
 	local configSection = settingsSection("CONFIGURATIONS", 120, 3)
 	local interfaceSection = settingsSection("INTERFACE", 78, 4)
-
-	---------------------------------------------------------------- Overlays (above the whole window)
 
 	local function makeOverlay(name, zIndex)
 		local overlay = create("TextButton", {
@@ -4918,7 +4762,6 @@ local function buildSettingsPage()
 
 	dropdownOverlay.Activated:Connect(function() dropdownOverlay.Visible = false end)
 	pickerOverlay.Activated:Connect(function() pickerOverlay.Visible = false end)
-	-- (the reset prompt only closes with Cancel or Confirm)
 
 	settingsPage:GetPropertyChangedSignal("Visible"):Connect(function()
 		if not settingsPage.Visible then
@@ -4926,9 +4769,7 @@ local function buildSettingsPage()
 		end
 	end)
 
-	---------------------------------------------------------------- 1. Theme Preset (dropdown)
-
-	local themeButton -- forward
+	local themeButton
 	local themeText
 	local themeRows = {}
 
@@ -4991,7 +4832,7 @@ local function buildSettingsPage()
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, themeList)
 
-	local swatches, hexLabels = {}, {} -- colour rows (filled in below)
+	local swatches, hexLabels = {}, {}
 
 	local function updateSwatches()
 		for key, swatch in pairs(swatches) do
@@ -5077,8 +4918,6 @@ local function buildSettingsPage()
 	themeButton.Activated:Connect(function()
 		dropdownOverlay.Visible = true
 	end)
-
-	---------------------------------------------------------------- 2-4. Colour pickers
 
 	local pickerPanel = makePanel(pickerOverlay, 300, 226)
 	local pickerTitle = panelTitle(pickerPanel, "")
@@ -5287,8 +5126,6 @@ local function buildSettingsPage()
 	createColourRow("Accent Colour", "a", 116)
 	createColourRow("Background Colour", "bg", 158)
 
-	---------------------------------------------------------------- 5. Apply Custom Colours
-
 	makeButton(appearance, "Apply Custom Colours", UDim2.new(0, 12, 0, 200), UDim2.new(1, -24, 0, 34), true, function(button)
 		if not (validColor(draft.p) and validColor(draft.a) and validColor(draft.bg)) then
 			button.flash("Invalid colours")
@@ -5304,8 +5141,6 @@ local function buildSettingsPage()
 		button.flash("Applied")
 		notify("Custom colours applied")
 	end)
-
-	---------------------------------------------------------------- 6. Layout Mode (toggle button)
 
 	rowLabel(layoutSection, "Layout Mode", 32)
 
@@ -5374,8 +5209,6 @@ local function buildSettingsPage()
 		end)
 	end
 
-	---------------------------------------------------------------- 7. Reset Window Position
-
 	makeButton(layoutSection, "Reset Window Position", UDim2.new(0, 12, 0, 74), UDim2.new(1, -24, 0, 34), false, function(button)
 		TweenService:Create(
 			holder,
@@ -5386,8 +5219,6 @@ local function buildSettingsPage()
 		button.flash("Position reset", GREEN)
 		notify("Window position reset")
 	end)
-
-	---------------------------------------------------------------- 8-9. Save / Load Configuration
 
 	local function encode()
 		return table.concat({state.theme, state.p:ToHex(), state.a:ToHex(), state.bg:ToHex(), state.layout}, "|")
@@ -5417,7 +5248,6 @@ local function buildSettingsPage()
 	end
 
 	makeButton(configSection, "Save Configuration", UDim2.new(0, 12, 0, 32), UDim2.new(0.5, -18, 0, 34), false, function(button)
-		-- Stored on the PlayerGui: survives re-running this script, NOT leaving the game.
 		playerGui:SetAttribute(SAVE_ATTRIBUTE, encode())
 		button.flash("Saved (session)", GREEN)
 		notify("Configuration saved for this session")
@@ -5452,9 +5282,7 @@ local function buildSettingsPage()
 		notify("Configuration loaded")
 	end)
 
-	---------------------------------------------------------------- 10. Reset to Default (with confirmation)
-
-	local notifSwitch, notifKnob, notifState -- forward (Notifications control is built below)
+	local notifSwitch, notifKnob, notifState
 
 	local function paintNotifications()
 		local info = TweenInfo.new(0.2, Enum.EasingStyle.Quad)
@@ -5501,8 +5329,6 @@ local function buildSettingsPage()
 
 		notify("Settings reset to default")
 	end)
-
-	---------------------------------------------------------------- 11. Notifications (toggle)
 
 	local notifRow = create("TextButton", {
 		Name = "NotificationsToggle",
@@ -5562,8 +5388,6 @@ local function buildSettingsPage()
 			toast.Visible = false
 		end
 	end)
-
-	---------------------------------------------------------------- Start state
 
 	updateSwatches()
 	updateThemeRows()
