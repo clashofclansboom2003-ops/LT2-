@@ -3,6 +3,7 @@
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
 
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
@@ -680,8 +681,8 @@ local PlayerControlValues = {
 	HardDragger = false,
 }
 
--- Walkspeed is the first live Player feature.
--- It applies to the local character and is reapplied after respawning.
+-- Walkspeed support for Lumber Tycoon 2.
+-- Reapplies the selected value if the game resets the local Humanoid value.
 local localPlayer = Players.LocalPlayer
 
 local function applyWalkspeed(value)
@@ -705,8 +706,23 @@ end
 
 local playerCharacterAddedConnection = localPlayer.CharacterAdded:Connect(applyWalkspeedToCharacter)
 
+-- Some games periodically overwrite WalkSpeed. Check it each frame and
+-- restore the selected value when it has been changed.
+local walkspeedEnforcementConnection = RunService.Heartbeat:Connect(function()
+	local character = localPlayer.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.WalkSpeed ~= PlayerControlValues.Walkspeed then
+		humanoid.WalkSpeed = PlayerControlValues.Walkspeed
+	end
+end)
+
 gui.Destroying:Connect(function()
 	playerCharacterAddedConnection:Disconnect()
+	walkspeedEnforcementConnection:Disconnect()
 end)
 
 if localPlayer.Character then
