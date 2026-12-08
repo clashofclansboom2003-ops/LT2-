@@ -680,6 +680,39 @@ local PlayerControlValues = {
 	HardDragger = false,
 }
 
+-- Walkspeed is the first live Player feature.
+-- It applies to the local character and is reapplied after respawning.
+local localPlayer = Players.LocalPlayer
+
+local function applyWalkspeed(value)
+	local character = localPlayer.Character
+	if not character then
+		return
+	end
+
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.WalkSpeed = value
+	end
+end
+
+local function applyWalkspeedToCharacter(character)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if humanoid and character == localPlayer.Character then
+		humanoid.WalkSpeed = PlayerControlValues.Walkspeed
+	end
+end
+
+local playerCharacterAddedConnection = localPlayer.CharacterAdded:Connect(applyWalkspeedToCharacter)
+
+gui.Destroying:Connect(function()
+	playerCharacterAddedConnection:Disconnect()
+end)
+
+if localPlayer.Character then
+	applyWalkspeed(PlayerControlValues.Walkspeed)
+end
+
 local playerPage = pages.Player
 
 local playerScroll = create("ScrollingFrame", {
@@ -777,7 +810,7 @@ end
 ---------------------------------------------------------------- Player sliders
 -- Name + value on one line, a full-width slider underneath (easy to drag with a thumb)
 
-local function createPlayerSlider(parent, title, key, minimum, maximum, default, y, store)
+local function createPlayerSlider(parent, title, key, minimum, maximum, default, y, store, onChanged)
 	store = store or PlayerControlValues -- other tabs can pass their own table
 
 	label(parent, {
@@ -855,6 +888,10 @@ local function createPlayerSlider(parent, title, key, minimum, maximum, default,
 
 		store[key] = value
 		valueLabel.Text = tostring(value)
+
+		if onChanged then
+			onChanged(value)
+		end
 
 		local percentage = (value - minimum) / (maximum - minimum)
 
@@ -990,7 +1027,7 @@ end
 -- Left column: sliders (same total height as the two right-hand cards)
 local movementSection = playerSection(leftColumn, "Movement", 174, 1)
 
-createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34)
+createPlayerSlider(movementSection, "Walkspeed", "Walkspeed", 0, 250, 16, 34, nil, applyWalkspeed)
 createPlayerSlider(movementSection, "Fly Speed", "FlySpeed", 0, 250, 50, 81)
 createPlayerSlider(movementSection, "Jump Height", "JumpHeight", 0, 250, 50, 128)
 
