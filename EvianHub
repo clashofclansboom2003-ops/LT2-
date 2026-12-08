@@ -252,23 +252,43 @@ fitToScreen()
 -- as "used by the UI" and the camera does not turn while you drag.
 -- makeDraggable returns a table whose .moved is true if the last press turned into a
 -- drag (so a drag doesn't also count as a tap).
+-- Optional options.holdDuration delays drag activation so brushing a thumb/finger
+-- across a floating pill while moving doesn't accidentally drag it.
 
 local DRAG_THRESHOLD = 8 -- pixels you must move before it counts as a drag
 local KEEP_ON_SCREEN = 40 -- always leave at least this much visible
 
-local function makeDraggable(target, handle)
+local function makeDraggable(target, handle, options)
+	options = options or {}
+	local holdDuration = options.holdDuration or 0
+
 	local state = {moved = false}
 	local dragging = false
+	local dragArmed = holdDuration <= 0
+	local holdToken = 0
 	local dragInput, startPointer, startPosition, startAbsolute, targetSize
 	local unregisterInputHandler
 
 	handle.Active = true
+
+	local function finishPress()
+		holdToken += 1
+		dragging = false
+		dragArmed = holdDuration <= 0
+
+		if unregisterInputHandler then
+			unregisterInputHandler()
+			unregisterInputHandler = nil
+		end
+	end
 
 	handle.InputBegan:Connect(function(input)
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and input.UserInputType ~= Enum.UserInputType.Touch then
 			return
 		end
+
+		finishPress()
 
 		dragging = true
 		state.moved = false
@@ -277,6 +297,21 @@ local function makeDraggable(target, handle)
 		startPosition = target.Position
 		startAbsolute = target.AbsolutePosition
 		targetSize = target.AbsoluteSize
+
+		if holdDuration > 0 then
+			dragArmed = false
+			holdToken += 1
+			local myHold = holdToken
+
+			task.delay(holdDuration, function()
+				if dragging and holdToken == myHold and dragInput == input then
+					dragArmed = true
+					startPosition = target.Position
+					startAbsolute = target.AbsolutePosition
+					targetSize = target.AbsoluteSize
+				end
+			end)
+		end
 
 		unregisterInputHandler = registerInputHandler(function(changedInput)
 			if not dragging then
@@ -289,6 +324,10 @@ local function makeDraggable(target, handle)
 				and changedInput == dragInput
 
 			if not (isMouseDrag or isTouchDrag) then
+				return
+			end
+
+			if not dragArmed then
 				return
 			end
 
@@ -321,15 +360,11 @@ local function makeDraggable(target, handle)
 
 		input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then
-				dragging = false
-
-				if unregisterInputHandler then
-					unregisterInputHandler()
-					unregisterInputHandler = nil
-				end
+				finishPress()
 			end
 		end)
 	end)
+
 	return state
 end
 
@@ -683,34 +718,83 @@ local activeWalkspeedConn = nil
 local characterAddedConn = nil
 
 local flyEnabled = false
-local flyRenderConn = nil
-local flyStateAddedConn = nil
+local flyHeartbeatConn = nil
+local flyStateConn = nil
+local flyHoverAttachment = nil
+local flyAntiGravityForce = nil
 
 local function getCharacterParts()
 	local character = localPlayer.Character
 	if not character then
-		return nil, nil
+		return nil, nil, nil
 	end
 
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
 	if not humanoid or not rootPart then
-		return character, nil
+		return character, nil, humanoid
 	end
 
 	return character, rootPart, humanoid
 end
 
-local function stopFlightLoop()
-	if flyRenderConn then
-		flyRenderConn:Disconnect()
-		flyRenderConn = nil
+local function clearFlyForces()
+	if flyAntiGravityForce then
+		flyAntiGravityForce:Destroy()
+		flyAntiGravityForce = nil
 	end
 
-	if flyStateAddedConn then
-		flyStateAddedConn:Disconnect()
-		flyStateAddedConn = nil
+	if flyHoverAttachment then
+		flyHoverAttachment:Destroy()
+		flyHoverAttachment = nil
 	end
+end
+
+local function computeCharacterMass(character)
+	local totalMass = 0
+	for _, descendant in ipairs(character:GetDescendants()) do
+		if descendant:IsA("BasePart") and not descendant.Massless then
+			totalMass += descendant:GetAssemblyMass()
+		end
+	end
+	return math.max(totalMass, 1)
+end
+
+local function ensureFlyHoverForces(character, rootPart)
+	if flyHoverAttachment and flyHoverAttachment.Parent ~= rootPart then
+		clearFlyForces()
+	end
+
+	if not flyHoverAttachment then
+		flyHoverAttachment = create("Attachment", {
+			Name = "EvianFlyAttachment",
+		}, rootPart)
+	end
+
+	if not flyAntiGravityForce then
+		flyAntiGravityForce = create("VectorForce", {
+			Name = "EvianFlyAntiGravity",
+			Attachment0 = flyHoverAttachment,
+			RelativeTo = Enum.ActuatorRelativeTo.World,
+			ApplyAtCenterOfMass = true,
+		}, rootPart)
+	end
+
+	flyAntiGravityForce.Force = Vector3.new(0, workspace.Gravity * computeCharacterMass(character), 0)
+end
+
+local function stopFlightLoop()
+	if flyHeartbeatConn then
+		flyHeartbeatConn:Disconnect()
+		flyHeartbeatConn = nil
+	end
+
+	if flyStateConn then
+		flyStateConn:Disconnect()
+		flyStateConn = nil
+	end
+
+	clearFlyForces()
 
 	local _, rootPart, humanoid = getCharacterParts()
 	if humanoid then
@@ -737,14 +821,15 @@ local function startFlightLoop()
 	end
 
 	humanoid.PlatformStand = true
+	ensureFlyHoverForces(character, rootPart)
 
-	flyStateAddedConn = humanoid.StateChanged:Connect(function(_, newState)
+	flyStateConn = humanoid.StateChanged:Connect(function(_, newState)
 		if flyEnabled and newState ~= Enum.HumanoidStateType.Physics then
 			humanoid.PlatformStand = true
 		end
 	end)
 
-	flyRenderConn = RunService.RenderStepped:Connect(function()
+	flyHeartbeatConn = RunService.Heartbeat:Connect(function()
 		if not flyEnabled then
 			return
 		end
@@ -762,6 +847,7 @@ local function startFlightLoop()
 		end
 
 		hum.PlatformStand = true
+		ensureFlyHoverForces(currentChar, hrp)
 
 		local speed = PlayerControlValues.FlySpeed or 50
 		local moveVec = Vector3.zero
@@ -771,8 +857,10 @@ local function startFlightLoop()
 			if hum.MoveDirection.Magnitude > 0.01 then
 				local camLook = camera.CFrame.LookVector
 				local camRight = camera.CFrame.RightVector
-				local forwardAmt = hum.MoveDirection:Dot(Vector3.new(camLook.X, 0, camLook.Z).Unit)
-				local rightAmt = hum.MoveDirection:Dot(Vector3.new(camRight.X, 0, camRight.Z).Unit)
+				local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
+				local flatRight = Vector3.new(camRight.X, 0, camRight.Z)
+				local forwardAmt = flatLook.Magnitude > 0.001 and hum.MoveDirection:Dot(flatLook.Unit) or 0
+				local rightAmt = flatRight.Magnitude > 0.001 and hum.MoveDirection:Dot(flatRight.Unit) or 0
 				moveVec = (camLook * forwardAmt) + (camRight * rightAmt)
 			end
 		else
@@ -4355,8 +4443,9 @@ end
 local menuPill = makePill("MenuPill", "EVIAN HUB", 0, PILL_MARGIN)
 local actionPill = makePill("ActionPill", "FLY", 1, -PILL_MARGIN)
 
-local menuPillDrag = makeDraggable(menuPill, menuPill)
-local actionPillDrag = makeDraggable(actionPill, actionPill)
+local pillDragOptions = {holdDuration = 0.22}
+local menuPillDrag = makeDraggable(menuPill, menuPill, pillDragOptions)
+local actionPillDrag = makeDraggable(actionPill, actionPill, pillDragOptions)
 
 ---------------------------------------------------------------- EVIAN HUB: shows / hides the main window
 
