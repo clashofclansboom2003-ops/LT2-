@@ -1,0 +1,1277 @@
+
+--[[
+    LT2 VISION V5
+    Mobile-first Blueprint Tracer
+    Build / Players / Settings
+
+    Original GUI design:
+    Graphite / Electric Violet / Mint
+
+    Mobile:
+    Touch dragging
+    Floating logo button
+    Minimise / Reopen
+    Screen boundary protection
+
+    Preserved:
+    Blueprint detection
+    Player ownership detection
+    Loose detection
+    Beam tracers
+    Player selection
+    Beam width settings
+    Automatic scanning
+]]
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LP = Players.LocalPlayer
+local PlayerGui = LP:WaitForChild("PlayerGui")
+local Models = Workspace:WaitForChild("PlayerModels")
+
+--==================================================
+-- CLEANUP PREVIOUS VERSIONS
+--==================================================
+
+pcall(function()
+    if _G.LT2VisionV5Cleanup then
+        _G.LT2VisionV5Cleanup()
+    end
+end)
+
+pcall(function()
+    if _G.LT2VisionV4Cleanup then
+        _G.LT2VisionV4Cleanup()
+    end
+end)
+
+local running = true
+local connections = {}
+local tracked = {}
+
+local selectedPlayer = LP
+
+--==================================================
+-- CONFIGURATION
+--==================================================
+
+local Settings = {
+    Tracers = true,
+    LooseDetection = false,
+    BeamWidth = 0.18,
+    ScanInterval = 2,
+    Color = Color3.fromRGB(85, 255, 205)
+}
+
+local widths = {0.08, 0.18, 0.3, 0.5}
+local widthIndex = 2
+
+--==================================================
+-- DESIGN SYSTEM
+--==================================================
+
+local Theme = {
+    Background = Color3.fromRGB(19, 21, 29),
+    Panel = Color3.fromRGB(27, 30, 41),
+    Surface = Color3.fromRGB(35, 39, 52),
+    SurfaceActive = Color3.fromRGB(75, 54, 116),
+
+    Accent = Color3.fromRGB(166, 111, 255),
+    Mint = Color3.fromRGB(85, 255, 205),
+
+    Text = Color3.fromRGB(240, 240, 250),
+    Muted = Color3.fromRGB(153, 157, 177),
+
+    Border = Color3.fromRGB(76, 66, 103)
+}
+
+--==================================================
+-- GENERAL HELPERS
+--==================================================
+
+local function create(class, props, parent)
+    local obj = Instance.new(class)
+
+    for key, value in pairs(props) do
+        obj[key] = value
+    end
+
+    obj.Parent = parent
+    return obj
+end
+
+local function round(obj, amount)
+    create("UICorner", {
+        CornerRadius = UDim.new(0, amount)
+    }, obj)
+end
+
+local function outline(obj, color, transparency)
+    create("UIStroke", {
+        Color = color or Theme.Border,
+        Thickness = 1,
+        Transparency = transparency or 0.2
+    }, obj)
+end
+
+local function label(parent, text, size, position, options)
+    options = options or {}
+
+    return create("TextLabel", {
+        BackgroundTransparency = 1,
+        Text = text,
+        Font = options.Font or Enum.Font.GothamMedium,
+        TextSize = options.TextSize or 12,
+        TextColor3 = options.Color or Theme.Text,
+        TextXAlignment = options.Alignment or Enum.TextXAlignment.Left,
+        TextYAlignment = options.VerticalAlignment or Enum.TextYAlignment.Center,
+        TextWrapped = options.Wrapped or false,
+        Size = size,
+        Position = position,
+        ZIndex = options.ZIndex or 2
+    }, parent)
+end
+
+local function button(parent, text, size, position)
+    local b = create("TextButton", {
+        Text = text,
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        TextColor3 = Theme.Text,
+        BackgroundColor3 = Theme.Surface,
+        BorderSizePixel = 0,
+        Size = size,
+        Position = position,
+        AutoButtonColor = true,
+        ZIndex = 3
+    }, parent)
+
+    round(b, 8)
+
+    return b
+end
+
+local function addConnection(connection)
+    table.insert(connections, connection)
+    return connection
+end
+
+--==================================================
+-- ORIGINAL CUSTOM LOGO
+--==================================================
+
+local function createLogo(parent, size)
+    local holder = create("Frame", {
+        Size = UDim2.fromOffset(size, size),
+        BackgroundTransparency = 1,
+        ZIndex = 10
+    }, parent)
+
+    local diamond = create("Frame", {
+        Size = UDim2.fromScale(0.65, 0.65),
+        Position = UDim2.fromScale(0.175, 0.175),
+        Rotation = 45,
+        BackgroundColor3 = Theme.Accent,
+        BorderSizePixel = 0,
+        ZIndex = 11
+    }, holder)
+
+    round(diamond, 5)
+
+    local centre = create("Frame", {
+        Size = UDim2.fromScale(0.42, 0.42),
+        Position = UDim2.fromScale(0.29, 0.29),
+        Rotation = 45,
+        BackgroundColor3 = Theme.Background,
+        BorderSizePixel = 0,
+        ZIndex = 12
+    }, holder)
+
+    round(centre, 3)
+
+    local core = create("Frame", {
+        Size = UDim2.fromScale(0.16, 0.16),
+        Position = UDim2.fromScale(0.42, 0.42),
+        BackgroundColor3 = Theme.Mint,
+        BorderSizePixel = 0,
+        ZIndex = 13
+    }, holder)
+
+    round(core, 4)
+
+    return holder
+end
+
+--==================================================
+-- MAIN GUI
+--==================================================
+
+local GUI = create("ScreenGui", {
+    Name = "LT2VisionV5",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 100
+}, PlayerGui)
+
+local Main = create("Frame", {
+    Size = UDim2.fromOffset(320, 350),
+    Position = UDim2.fromOffset(200, 200),
+    BackgroundColor3 = Theme.Background,
+    BorderSizePixel = 0,
+    Active = true,
+    ClipsDescendants = true,
+    ZIndex = 1
+}, GUI)
+
+round(Main, 13)
+outline(Main, Theme.Accent, 0.35)
+
+local MainScale = create("UIScale", {
+    Scale = 1
+}, Main)
+
+local MiniButton = create("ImageButton", {
+    Size = UDim2.fromOffset(50, 50),
+    Position = UDim2.fromOffset(200, 200),
+    BackgroundColor3 = Theme.Background,
+    BorderSizePixel = 0,
+    Image = "",
+    Visible = false,
+    AutoButtonColor = true,
+    ZIndex = 20,
+    Active = true
+}, GUI)
+
+round(MiniButton, 15)
+outline(MiniButton, Theme.Accent, 0)
+
+createLogo(MiniButton, 50)
+
+--==================================================
+-- RESPONSIVE SIZING
+--==================================================
+
+local Camera = Workspace.CurrentCamera
+
+local function getViewport()
+    Camera = Workspace.CurrentCamera
+
+    if Camera then
+        return Camera.ViewportSize
+    end
+
+    return Vector2.new(800, 600)
+end
+
+local function clampPosition(target, x, y)
+    local viewport = getViewport()
+    local size = target.AbsoluteSize
+
+    x = math.clamp(x, 0, math.max(0, viewport.X - size.X))
+    y = math.clamp(y, 0, math.max(0, viewport.Y - size.Y))
+
+    target.Position = UDim2.fromOffset(x, y)
+end
+
+local function updateScale()
+    local viewport = getViewport()
+
+    local scaleX = (viewport.X - 20) / 320
+    local scaleY = (viewport.Y - 20) / 350
+
+    MainScale.Scale = math.clamp(
+        math.min(scaleX, scaleY, 1),
+        0.65,
+        1
+    )
+
+    task.defer(function()
+        if Main.Parent then
+            clampPosition(
+                Main,
+                Main.AbsolutePosition.X,
+                Main.AbsolutePosition.Y
+            )
+        end
+
+        if MiniButton.Parent then
+            clampPosition(
+                MiniButton,
+                MiniButton.AbsolutePosition.X,
+                MiniButton.AbsolutePosition.Y
+            )
+        end
+    end)
+end
+
+--==================================================
+-- HEADER
+--==================================================
+
+local Header = create("Frame", {
+    Size = UDim2.new(1, 0, 0, 48),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0,
+    ZIndex = 2
+}, Main)
+
+round(Header, 12)
+
+local DragArea = create("Frame", {
+    Size = UDim2.new(1, -52, 1, 0),
+    BackgroundTransparency = 1,
+    Active = true,
+    ZIndex = 3
+}, Header)
+
+createLogo(DragArea, 25).Position = UDim2.fromOffset(12, 11)
+
+label(
+    DragArea,
+    "LT2 VISION",
+    UDim2.fromOffset(170, 20),
+    UDim2.fromOffset(45, 5),
+    {
+        Font = Enum.Font.GothamBold,
+        TextSize = 14
+    }
+)
+
+label(
+    DragArea,
+    "BLUEPRINT SYSTEM  /  V5",
+    UDim2.fromOffset(190, 15),
+    UDim2.fromOffset(46, 25),
+    {
+        Color = Theme.Mint,
+        TextSize = 8
+    }
+)
+
+local Minimize = button(
+    Header,
+    "−",
+    UDim2.fromOffset(32, 30),
+    UDim2.new(1, -40, 0, 9)
+)
+
+Minimize.TextSize = 20
+Minimize.BackgroundColor3 = Theme.SurfaceActive
+
+--==================================================
+-- TABS
+--==================================================
+
+local Tabs = {}
+local Pages = {}
+
+local tabNames = {"BUILD", "PLAYERS", "SETTINGS"}
+
+for i, name in ipairs(tabNames) do
+
+    local tab = button(
+        Main,
+        name,
+        UDim2.new(1/3, -9, 0, 32),
+        UDim2.new((i-1)/3, 6, 0, 56)
+    )
+
+    tab.TextSize = 9
+
+    Tabs[name] = tab
+
+    Pages[name] = create("Frame", {
+        Name = name .. "Page",
+        Position = UDim2.fromOffset(10, 98),
+        Size = UDim2.new(1, -20, 1, -108),
+        BackgroundTransparency = 1,
+        Visible = false,
+        ZIndex = 2
+    }, Main)
+end
+
+local activeTab = "BUILD"
+
+local function switchTab(name)
+    activeTab = name
+
+    for tabName, page in pairs(Pages) do
+        page.Visible = tabName == name
+
+        Tabs[tabName].BackgroundColor3 =
+            tabName == name
+            and Theme.SurfaceActive
+            or Theme.Surface
+
+        Tabs[tabName].TextColor3 =
+            tabName == name
+            and Theme.Mint
+            or Theme.Muted
+    end
+end
+
+for name, tab in pairs(Tabs) do
+    tab.Activated:Connect(function()
+        switchTab(name)
+    end)
+end
+
+--==================================================
+-- BUILD TAB
+--==================================================
+
+local Build = Pages.BUILD
+
+label(
+    Build,
+    "BLUEPRINT MONITOR",
+    UDim2.new(1, 0, 0, 20),
+    UDim2.fromOffset(5, 0),
+    {
+        Font = Enum.Font.GothamBold,
+        Color = Theme.Mint,
+        TextSize = 10
+    }
+)
+
+local TargetLabel = label(
+    Build,
+    "TARGET  /  " .. LP.Name,
+    UDim2.new(1, -10, 0, 23),
+    UDim2.fromOffset(5, 27),
+    {
+        Color = Theme.Muted,
+        TextSize = 10
+    }
+)
+
+local TracerButton = button(
+    Build,
+    "TRACERS  /  ON",
+    UDim2.new(1, -10, 0, 38),
+    UDim2.fromOffset(5, 57)
+)
+
+local LooseButton = button(
+    Build,
+    "LOOSE DETECTION  /  OFF",
+    UDim2.new(1, -10, 0, 38),
+    UDim2.fromOffset(5, 103)
+)
+
+local CountPanel = create("Frame", {
+    Size = UDim2.new(1, -10, 0, 51),
+    Position = UDim2.fromOffset(5, 152),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0,
+    ZIndex = 2
+}, Build)
+
+round(CountPanel, 9)
+
+label(
+    CountPanel,
+    "BLUEPRINTS FOUND",
+    UDim2.fromOffset(180, 17),
+    UDim2.fromOffset(10, 5),
+    {
+        Color = Theme.Muted,
+        TextSize = 8
+    }
+)
+
+local CountLabel = label(
+    CountPanel,
+    "0",
+    UDim2.fromOffset(80, 25),
+    UDim2.fromOffset(10, 21),
+    {
+        Font = Enum.Font.GothamBold,
+        Color = Theme.Mint,
+        TextSize = 17
+    }
+)
+
+local InfoLabel = label(
+    Build,
+    "Waiting for scan...",
+    UDim2.new(1, -10, 0, 30),
+    UDim2.fromOffset(5, 210),
+    {
+        Color = Theme.Muted,
+        TextSize = 9,
+        Wrapped = true
+    }
+)
+
+local function refreshButtons()
+    TracerButton.Text =
+        "TRACERS  /  "
+        .. (Settings.Tracers and "ON" or "OFF")
+
+    TracerButton.TextColor3 =
+        Settings.Tracers and Theme.Mint or Theme.Muted
+
+    LooseButton.Text =
+        "LOOSE DETECTION  /  "
+        .. (Settings.LooseDetection and "ON" or "OFF")
+
+    LooseButton.TextColor3 =
+        Settings.LooseDetection and Theme.Mint or Theme.Muted
+end
+
+TracerButton.Activated:Connect(function()
+    Settings.Tracers = not Settings.Tracers
+
+    refreshButtons()
+
+    for _, data in pairs(tracked) do
+        if data.beam.Parent then
+            data.beam.Enabled = Settings.Tracers
+        end
+    end
+end)
+
+LooseButton.Activated:Connect(function()
+    Settings.LooseDetection = not Settings.LooseDetection
+    refreshButtons()
+end)
+
+refreshButtons()
+
+--==================================================
+-- PLAYERS TAB
+--==================================================
+
+local PlayerPage = Pages.PLAYERS
+
+label(
+    PlayerPage,
+    "SELECT PLOT OWNER",
+    UDim2.new(1, 0, 0, 23),
+    UDim2.fromOffset(5, 0),
+    {
+        Color = Theme.Mint,
+        Font = Enum.Font.GothamBold,
+        TextSize = 10
+    }
+)
+
+local PlayerList = create("ScrollingFrame", {
+    Size = UDim2.new(1, -10, 1, -32),
+    Position = UDim2.fromOffset(5, 29),
+    BackgroundColor3 = Theme.Panel,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = Theme.Accent,
+    CanvasSize = UDim2.fromOffset(0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    Active = true,
+    ZIndex = 2
+}, PlayerPage)
+
+round(PlayerList, 8)
+
+create("UIListLayout", {
+    Padding = UDim.new(0, 5),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, PlayerList)
+
+create("UIPadding", {
+    PaddingTop = UDim.new(0, 6),
+    PaddingLeft = UDim.new(0, 6),
+    PaddingRight = UDim.new(0, 6),
+    PaddingBottom = UDim.new(0, 6)
+}, PlayerList)
+
+local playerButtons = {}
+
+local function updatePlayerSelection()
+
+    for plr, b in pairs(playerButtons) do
+
+        if b.Parent then
+
+            local selected = plr == selectedPlayer
+
+            b.BackgroundColor3 =
+                selected and Theme.SurfaceActive or Theme.Surface
+
+            b.TextColor3 =
+                selected and Theme.Mint or Theme.Text
+        end
+    end
+
+    TargetLabel.Text = "TARGET  /  " .. selectedPlayer.Name
+end
+
+local function rebuildPlayers()
+
+    for _, b in pairs(playerButtons) do
+        b:Destroy()
+    end
+
+    table.clear(playerButtons)
+
+    local playerArray = Players:GetPlayers()
+
+    table.sort(playerArray, function(a, b)
+
+        if a == LP then return true end
+        if b == LP then return false end
+
+        return a.Name:lower() < b.Name:lower()
+    end)
+
+    for i, plr in ipairs(playerArray) do
+
+        local name = plr.DisplayName
+
+        if plr == LP then
+            name = name .. "  (YOU)"
+        end
+
+        local b = button(
+            PlayerList,
+            name,
+            UDim2.new(1, -3, 0, 38),
+            UDim2.fromOffset(0, 0)
+        )
+
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.TextSize = 10
+        b.LayoutOrder = i
+
+        create("UIPadding", {
+            PaddingLeft = UDim.new(0, 10)
+        }, b)
+
+        playerButtons[plr] = b
+
+        b.Activated:Connect(function()
+
+            selectedPlayer = plr
+
+            updatePlayerSelection()
+            switchTab("BUILD")
+        end)
+    end
+
+    updatePlayerSelection()
+end
+
+addConnection(
+    Players.PlayerAdded:Connect(function()
+        rebuildPlayers()
+    end)
+)
+
+addConnection(
+    Players.PlayerRemoving:Connect(function(plr)
+
+        if selectedPlayer == plr then
+            selectedPlayer = LP
+        end
+
+        task.defer(function()
+            if running then
+                rebuildPlayers()
+            end
+        end)
+    end)
+)
+
+rebuildPlayers()
+
+--==================================================
+-- SETTINGS TAB
+--==================================================
+
+local SettingsPage = Pages.SETTINGS
+
+label(
+    SettingsPage,
+    "TRACER CONFIGURATION",
+    UDim2.new(1, 0, 0, 24),
+    UDim2.fromOffset(5, 0),
+    {
+        Color = Theme.Mint,
+        Font = Enum.Font.GothamBold,
+        TextSize = 10
+    }
+)
+
+local WidthButton = button(
+    SettingsPage,
+    "BEAM WIDTH  /  0.18",
+    UDim2.new(1, -10, 0, 39),
+    UDim2.fromOffset(5, 36)
+)
+
+WidthButton.Activated:Connect(function()
+
+    widthIndex = widthIndex % #widths + 1
+
+    Settings.BeamWidth = widths[widthIndex]
+
+    WidthButton.Text = string.format(
+        "BEAM WIDTH  /  %.2f",
+        Settings.BeamWidth
+    )
+
+    for _, data in pairs(tracked) do
+
+        if data.beam.Parent then
+            data.beam.Width0 = Settings.BeamWidth
+            data.beam.Width1 = Settings.BeamWidth
+        end
+    end
+end)
+
+local RefreshLabel = label(
+    SettingsPage,
+    "AUTOMATIC SCAN  /  EVERY 2 SECONDS",
+    UDim2.new(1, -10, 0, 30),
+    UDim2.fromOffset(7, 87),
+    {
+        Color = Theme.Muted,
+        TextSize = 9
+    }
+)
+
+local StatusLabel = label(
+    SettingsPage,
+    "SYSTEM STATUS  /  ACTIVE",
+    UDim2.new(1, -10, 0, 30),
+    UDim2.fromOffset(7, 122),
+    {
+        Color = Theme.Mint,
+        TextSize = 9
+    }
+)
+
+--==================================================
+-- BLUEPRINT DETECTION
+--==================================================
+
+local function getValue(obj)
+
+    if obj and obj:IsA("ValueBase") then
+        return obj.Value
+    end
+
+    return nil
+end
+
+local function ownsModel(model, plr)
+
+    local owner = getValue(
+        model:FindFirstChild("Owner")
+    )
+
+    if owner == nil then
+        return false
+    end
+
+    if typeof(owner) == "Instance" then
+        return owner == plr
+    end
+
+    if type(owner) == "number" then
+        return owner == plr.UserId
+    end
+
+    if type(owner) == "string" then
+
+        return owner == plr.Name
+            or owner == tostring(plr.UserId)
+    end
+
+    return false
+end
+
+local function detectBlueprint(model)
+
+    if not model:IsA("Model") then
+        return false
+    end
+
+    if not ownsModel(model, selectedPlayer) then
+        return false
+    end
+
+    local typ = getValue(
+        model:FindFirstChild("Type")
+    )
+
+    if type(typ) == "string" then
+
+        typ = typ:lower()
+
+        if typ == "structure" then
+            return false
+        end
+
+        if typ == "blueprint" then
+            return true
+        end
+    end
+
+    if model:FindFirstChild("BlueprintWoodClass") then
+        return true
+    end
+
+    if not Settings.LooseDetection then
+        return false
+    end
+
+    if not model:FindFirstChild("ItemName") then
+        return false
+    end
+
+    local ghost = 0
+    local solid = 0
+
+    for _, part in ipairs(model:GetDescendants()) do
+
+        if part:IsA("BasePart") then
+
+            if part.Transparency >= 0.35
+                and not part.CanCollide then
+
+                ghost += 1
+
+            elseif part.Transparency < 0.35 then
+
+                solid += 1
+            end
+        end
+    end
+
+    return ghost > 0 and solid == 0
+end
+
+local function getPart(model)
+
+    return model.PrimaryPart
+        or model:FindFirstChildWhichIsA(
+            "BasePart",
+            true
+        )
+end
+
+--==================================================
+-- TRACER SYSTEM
+--==================================================
+
+local effects = Instance.new("Folder")
+effects.Name = "LT2VisionV5Effects"
+effects.Parent = Workspace
+
+local originAttachment
+
+local function getRoot()
+
+    local character = LP.Character
+
+    return character
+        and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function ensureOrigin()
+
+    local root = getRoot()
+
+    if not root then
+        return nil
+    end
+
+    if not originAttachment then
+
+        originAttachment = Instance.new("Attachment")
+        originAttachment.Name = "LT2VisionV5Origin"
+    end
+
+    if originAttachment.Parent ~= root then
+        originAttachment.Parent = root
+    end
+
+    return originAttachment
+end
+
+local function removeTracer(model)
+
+    local data = tracked[model]
+
+    if not data then
+        return
+    end
+
+    pcall(function()
+        data.beam:Destroy()
+    end)
+
+    pcall(function()
+        data.target:Destroy()
+    end)
+
+    tracked[model] = nil
+end
+
+local function addTracer(model, part)
+
+    local origin = ensureOrigin()
+
+    if not origin or not part then
+        return false
+    end
+
+    local target = Instance.new("Attachment")
+    target.Name = "LT2VisionV5Target"
+    target.Parent = part
+
+    local beam = Instance.new("Beam")
+
+    beam.Name = "LT2VisionV5Beam"
+    beam.Attachment0 = origin
+    beam.Attachment1 = target
+
+    beam.Width0 = Settings.BeamWidth
+    beam.Width1 = Settings.BeamWidth
+
+    beam.FaceCamera = true
+    beam.Segments = 1
+
+    beam.LightEmission = 1
+    beam.LightInfluence = 0
+
+    beam.Color = ColorSequence.new(Settings.Color)
+    beam.Transparency = NumberSequence.new(0)
+
+    beam.Enabled = Settings.Tracers
+    beam.Parent = effects
+
+    tracked[model] = {
+        beam = beam,
+        target = target,
+        part = part
+    }
+
+    return true
+end
+
+--==================================================
+-- AUTOMATIC SCANNING
+--==================================================
+
+local function scan()
+
+    local origin = ensureOrigin()
+
+    if not origin then
+
+        for model in pairs(tracked) do
+            removeTracer(model)
+        end
+
+        CountLabel.Text = "0"
+        InfoLabel.Text = "Waiting for character..."
+
+        return
+    end
+
+    local found = {}
+    local total = 0
+    local ownedCount = 0
+
+    for _, model in ipairs(Models:GetChildren()) do
+
+        if model:IsA("Model") then
+
+            if ownsModel(model, selectedPlayer) then
+                ownedCount += 1
+            end
+
+            if detectBlueprint(model) then
+
+                local part = getPart(model)
+
+                if part then
+
+                    found[model] = true
+                    total += 1
+
+                    local data = tracked[model]
+
+                    if data and (
+                        data.part ~= part
+                        or not data.target.Parent
+                        or not data.beam.Parent
+                    ) then
+
+                        removeTracer(model)
+                        data = nil
+                    end
+
+                    if not data then
+
+                        addTracer(model, part)
+
+                    else
+
+                        data.beam.Attachment0 = origin
+                        data.beam.Enabled = Settings.Tracers
+                    end
+                end
+            end
+        end
+    end
+
+    for model in pairs(tracked) do
+
+        if not found[model] then
+            removeTracer(model)
+        end
+    end
+
+    CountLabel.Text = tostring(total)
+
+    InfoLabel.Text = string.format(
+        "Owned models: %d  /  Tracers: %d",
+        ownedCount,
+        total
+    )
+end
+
+--==================================================
+-- MOBILE DRAGGING
+--==================================================
+
+local function makeDraggable(handle, target, onTap)
+
+    local state = nil
+
+    handle.InputBegan:Connect(function(input)
+
+        local inputType = input.UserInputType
+
+        if inputType == Enum.UserInputType.Touch
+            or inputType == Enum.UserInputType.MouseButton1 then
+
+            state = {
+                input = input,
+                start = input.Position,
+                startPosition = target.AbsolutePosition,
+                moved = false
+            }
+        end
+    end)
+
+    addConnection(
+        UIS.InputChanged:Connect(function(input)
+
+            if not state then
+                return
+            end
+
+            local isTouch =
+                state.input.UserInputType == Enum.UserInputType.Touch
+                and input == state.input
+
+            local isMouse =
+                state.input.UserInputType == Enum.UserInputType.MouseButton1
+                and input.UserInputType == Enum.UserInputType.MouseMovement
+
+            if not isTouch and not isMouse then
+                return
+            end
+
+            local delta = input.Position - state.start
+
+            if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
+                state.moved = true
+            end
+
+            if state.moved then
+
+                clampPosition(
+                    target,
+                    state.startPosition.X + delta.X,
+                    state.startPosition.Y + delta.Y
+                )
+            end
+        end)
+    )
+
+    addConnection(
+        UIS.InputEnded:Connect(function(input)
+
+            if not state then
+                return
+            end
+
+            local finished =
+                input == state.input
+                or (
+                    state.input.UserInputType == Enum.UserInputType.MouseButton1
+                    and input.UserInputType == Enum.UserInputType.MouseButton1
+                )
+
+            if finished then
+
+                local wasTap = not state.moved
+
+                state = nil
+
+                if wasTap and onTap then
+                    onTap()
+                end
+            end
+        end)
+    )
+end
+
+makeDraggable(DragArea, Main)
+
+--==================================================
+-- MINIMISE / REOPEN
+--==================================================
+
+local minimized = false
+
+local function minimise()
+
+    if minimized then
+        return
+    end
+
+    minimized = true
+
+    MiniButton.Position = UDim2.fromOffset(
+        Main.AbsolutePosition.X,
+        Main.AbsolutePosition.Y
+    )
+
+    Main.Visible = false
+    MiniButton.Visible = true
+end
+
+local function reopen()
+
+    if not minimized then
+        return
+    end
+
+    minimized = false
+
+    Main.Position = MiniButton.Position
+
+    MiniButton.Visible = false
+    Main.Visible = true
+
+    updateScale()
+end
+
+Minimize.Activated:Connect(minimise)
+
+makeDraggable(MiniButton, MiniButton, function()
+    reopen()
+end)
+
+--==================================================
+-- RESPAWN AND SCREEN HANDLING
+--==================================================
+
+addConnection(
+    LP.CharacterAdded:Connect(function()
+        task.wait(0.5)
+
+        if running then
+            ensureOrigin()
+        end
+    end)
+)
+
+if Camera then
+
+    addConnection(
+        Camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+            updateScale()
+        end)
+    )
+end
+
+--==================================================
+-- CLEANUP
+--==================================================
+
+_G.LT2VisionV5Cleanup = function()
+
+    if not running then
+        return
+    end
+
+    running = false
+
+    for _, connection in ipairs(connections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+
+    for model in pairs(tracked) do
+        removeTracer(model)
+    end
+
+    if originAttachment then
+        pcall(function()
+            originAttachment:Destroy()
+        end)
+
+        originAttachment = nil
+    end
+
+    pcall(function()
+        effects:Destroy()
+    end)
+
+    pcall(function()
+        GUI:Destroy()
+    end)
+end
+
+--==================================================
+-- START
+--==================================================
+
+switchTab("BUILD")
+updateScale()
+
+local viewport = getViewport()
+
+Main.Position = UDim2.fromOffset(
+    math.max(0, (viewport.X - Main.AbsoluteSize.X) / 2),
+    math.max(0, (viewport.Y - Main.AbsoluteSize.Y) / 2)
+)
+
+refreshButtons()
+
+task.spawn(function()
+
+    while running do
+
+        local success, err = pcall(scan)
+
+        if not success then
+            warn("[LT2 VISION V5] Scan error:", err)
+        end
+
+        task.wait(Settings.ScanInterval)
+    end
+end)
+
+print("[LT2 VISION V5] Loaded successfully")
+print("[LT2 VISION V5] Mobile interface ready")
