@@ -14,7 +14,7 @@ gui.Parent = playerGui
 
 local panel = Instance.new("Frame")
 panel.Position = UDim2.new(0.5, -200, 0, 48)
-panel.Size = UDim2.fromOffset(400, 155)
+panel.Size = UDim2.fromOffset(400, 255)
 panel.BackgroundColor3 = Color3.fromRGB(18, 19, 22)
 panel.BackgroundTransparency = 0.15
 panel.BorderSizePixel = 0
@@ -30,7 +30,7 @@ text.Position = UDim2.fromOffset(6, 4)
 text.BackgroundTransparency = 1
 text.TextColor3 = Color3.new(1, 1, 1)
 text.Font = Enum.Font.Code
-text.TextSize = 13
+text.TextSize = 12
 text.TextXAlignment = Enum.TextXAlignment.Left
 text.TextYAlignment = Enum.TextYAlignment.Top
 text.TextWrapped = true
@@ -39,12 +39,20 @@ text.Parent = panel
 local started = os.clock()
 local entries = {}
 local currentHumanoid
+local frozen = false
+local freezing = false
+local lastRequest = nil
 local connections = {}
 local characterConnections = {}
+local function refresh()
+	local last = lastRequest and string.format("%.2f", lastRequest) or "none"
+	text.Text = "Seat diagnostic  " .. (frozen and "CAPTURED" or "waiting") .. " | last JumpRequest=" .. last .. "s\n" .. table.concat(entries, "\n")
+end
 local function log(message)
-	table.insert(entries, string.format("%05.1f  %s", os.clock() - started, message))
-	if #entries > 8 then table.remove(entries, 1) end
-	text.Text = "Seat diagnostic — screenshot after ejection\n" .. table.concat(entries, "\n")
+	if frozen then return end
+	table.insert(entries, string.format("%06.2f  %s", os.clock() - started, message))
+	if #entries > 16 then table.remove(entries, 1) end
+	refresh()
 end
 local function disconnectAll(list)
 	for _, connection in ipairs(list) do connection:Disconnect() end
@@ -58,13 +66,24 @@ end
 local function observeCharacter(character)
 	disconnectAll(characterConnections)
 	currentHumanoid = nil
+	frozen, freezing, lastRequest = false, false, nil
+	table.clear(entries)
 	log("Character added; waiting for Humanoid")
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not gui.Parent or character ~= player.Character or not humanoid then return end
 	currentHumanoid = humanoid
 	log(shortState(humanoid))
 	table.insert(characterConnections, humanoid.StateChanged:Connect(function(oldState, newState)
-		log("State " .. oldState.Name .. " > " .. newState.Name)
+		log("State " .. oldState.Name .. " > " .. newState.Name .. "; Jump=" .. tostring(humanoid.Jump))
+		if oldState == Enum.HumanoidStateType.Seated and newState == Enum.HumanoidStateType.Jumping and not freezing and not frozen then
+			freezing = true
+			task.delay(0.2, function()
+				if gui.Parent and currentHumanoid == humanoid then
+					frozen = true
+					refresh()
+				end
+			end)
+		end
 	end))
 	table.insert(characterConnections, humanoid.Seated:Connect(function(active, seat)
 		log("Seated=" .. tostring(active) .. " " .. (seat and seat.ClassName or "none"))
@@ -81,7 +100,10 @@ local function observeCharacter(character)
 end
 
 table.insert(connections, UserInputService.JumpRequest:Connect(function()
-	if currentHumanoid then log("JumpRequest; " .. shortState(currentHumanoid)) end
+	if currentHumanoid and not frozen then
+		lastRequest = os.clock() - started
+		log("JumpRequest; Jump=" .. tostring(currentHumanoid.Jump))
+	end
 end))
 table.insert(connections, player.CharacterAdded:Connect(observeCharacter))
 gui.Destroying:Connect(function()
