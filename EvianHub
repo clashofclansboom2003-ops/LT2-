@@ -1016,12 +1016,19 @@ end)
 
 local sitBinding = nil
 
+local function enableSeated(humanoid)
+	if humanoid and humanoid.Parent and not humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+	end
+end
+
 local function unbindDisableSits()
 	local binding = sitBinding
 	sitBinding = nil
 	if binding then
 		binding.sitChanged:Disconnect()
-		binding.seated:Disconnect()
+		binding.stateEnabled:Disconnect()
+		enableSeated(binding.humanoid)
 	end
 end
 
@@ -1035,21 +1042,16 @@ local function bindDisableSits(humanoid)
 		return
 	end
 
-	-- Keep the native seated state enabled. Only release the local character
-	-- while this binding is active; never change the seat itself.
 	local binding = {humanoid = humanoid, pending = false}
 	sitBinding = binding
-	local function releaseSeat()
+	local function preventSitting()
 		if sitBinding ~= binding or not PlayerControlValues.DisableSits
 			or not humanoid.Parent or humanoid.Parent ~= localPlayer.Character then
 			return
 		end
-		-- A real seat attaches the character. Use the normal jump exit
-		-- when possible, and reserve the sit reset for scripted sitting.
-		if humanoid.SeatPart and not humanoid.PlatformStand
-			and humanoid:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
-			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-			return
+		-- Disable the seated state without forcing a jump.
+		if humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
 		end
 		if humanoid.Sit then
 			humanoid.Sit = false
@@ -1059,28 +1061,22 @@ local function bindDisableSits(humanoid)
 		end
 	end
 
-	local function queueRelease()
-		if binding.pending then
-			return
-		end
+	local function queueUpdate()
+		if binding.pending then return end
 		binding.pending = true
 		task.defer(function()
 			binding.pending = false
-			releaseSeat()
+			preventSitting()
 		end)
 	end
 
 	binding.sitChanged = humanoid:GetPropertyChangedSignal("Sit"):Connect(function()
-		if humanoid.Sit then
-			queueRelease()
-		end
+		if humanoid.Sit then queueUpdate() end
 	end)
-	binding.seated = humanoid.Seated:Connect(function(active)
-		if active then
-			queueRelease()
-		end
+	binding.stateEnabled = humanoid.StateEnabledChanged:Connect(function(state, enabled)
+		if state == Enum.HumanoidStateType.Seated and enabled then queueUpdate() end
 	end)
-	releaseSeat()
+	preventSitting()
 end
 
 local function applyDisableSits(enabled)
@@ -1088,10 +1084,8 @@ local function applyDisableSits(enabled)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if not enabled then
 		unbindDisableSits()
-		-- Recover this character even if an older hub build left seating disabled.
-		if humanoid and not humanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
-			humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-		end
+		-- Restore seating even if an older version disabled it on this character.
+		enableSeated(humanoid)
 		return
 	end
 	bindDisableSits(humanoid)
