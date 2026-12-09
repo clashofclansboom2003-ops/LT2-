@@ -1597,6 +1597,8 @@ createPlayerToggle(toolsSection, "BTools", "BTools", false, 28, setBtoolsEnabled
 createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54)
 
 ---------------------------------------------------------------- Visuals page
+-- Keep page-only locals scoped so the full script stays within Luau register limits.
+do
 -- INTERFACE ONLY: these toggles change how the switches look and update
 -- VisualValues. They do not change any game lighting, water, boulders, etc.
 -- Put your own game logic inside onVisualChanged below.
@@ -1818,7 +1820,11 @@ local buildingSection = playerSection(visualsRight, "Building Enhancements", 64,
 
 createVisualToggle(buildingSection, "Long Wire", "LongWire", 30)
 
+end -- Visuals page
+
 ---------------------------------------------------------------- Wood page
+local RED = Color3.fromHex("#FF5A5F") -- shared with later pages
+do
 -- INTERFACE ONLY: the dropdown, slider and button change how the page looks and
 -- update WoodValues. Nothing is given to the player yet.
 -- Put your own game logic inside onGetTree below.
@@ -1836,7 +1842,6 @@ local TREE_TYPES = {
 }
 
 local UNOBTAINABLE = {Pink = true}
-local RED = Color3.fromHex("#FF5A5F")
 
 -- Called when Get Tree is pressed. Add your game logic here later.
 local function onGetTree(treeType, amount)
@@ -2399,6 +2404,8 @@ local worldToolsSection = playerSection(woodRight, "World Tools", 100, 3)
 
 createWoodButton(worldToolsSection, "Lower Bridge (Eye)", "LowerBridgeEye", 32)
 createWoodToggle(worldToolsSection, "View Lone Cave", "ViewLoneCave", 66)
+
+end -- Wood page
 
 ---------------------------------------------------------------- Building page
 -- INTERFACE ONLY (prototype). Nothing is saved, previewed or built.
