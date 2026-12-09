@@ -1226,6 +1226,115 @@ local function cleanupBtools()
 	end
 end
 
+-- Strengthen the legacy LT2 grab controller when it is present. The game
+-- still owns selection, release and network ownership of the grabbed item.
+local HardDragger = (function()
+	local active
+	local positionLimits = {MaxForce = Vector3.new(1000000, 1000000, 1000000), P = 120000, D = 1000}
+	local gyroLimits = {MaxTorque = Vector3.new(200, 200, 200), P = 1200, D = 140}
+
+	local function boosted(current, minimum)
+		if typeof(minimum) == "Vector3" then
+			return Vector3.new(math.max(current.X, minimum.X), math.max(current.Y, minimum.Y), math.max(current.Z, minimum.Z))
+		end
+		return math.max(current, minimum)
+	end
+
+	local function restoreMotor(binding, motor)
+		local record = binding.motors[motor]
+		if not record then return end
+		binding.motors[motor] = nil
+		for _, connection in ipairs(record.connections) do connection:Disconnect() end
+		for property, field in pairs(record.fields) do
+			pcall(function()
+				-- Preserve changes made by the game after the last boost.
+				if motor.Parent and motor[property] == field.applied then
+					motor[property] = field.original
+				end
+			end)
+		end
+	end
+
+	local function bindMotor(binding, motor, limits)
+		if active ~= binding or binding.motors[motor] then return end
+		local record = {fields = {}, connections = {}}
+		binding.motors[motor] = record
+		for property, minimum in pairs(limits) do
+			local key = property
+			local field = {original = motor[key], minimum = minimum}
+			record.fields[key] = field
+			local function apply()
+				if active ~= binding or binding.motors[motor] ~= record or not motor.Parent then return end
+				local current = motor[key]
+				if field.applied ~= nil and current == field.applied then return end
+				field.original = current
+				local desired = boosted(current, field.minimum)
+				field.applied = desired
+				if current ~= desired then motor[key] = desired end
+			end
+			table.insert(record.connections, motor:GetPropertyChangedSignal(key):Connect(apply))
+			apply()
+		end
+	end
+
+	local function releaseDragger(binding, dragger)
+		local record = binding.draggers[dragger]
+		if not record then return end
+		binding.draggers[dragger] = nil
+		record.added:Disconnect()
+		record.removed:Disconnect()
+		for motor in pairs(record.motors) do restoreMotor(binding, motor) end
+	end
+
+	local function bindDragger(binding, dragger)
+		if active ~= binding or dragger.Name ~= "Dragger" or binding.draggers[dragger] then return end
+		local record = {motors = {}}
+		binding.draggers[dragger] = record
+		local function inspect(child)
+			if active ~= binding or binding.draggers[dragger] ~= record then return end
+			local limits
+			if child.Name == "BodyPosition" and child:IsA("BodyPosition") then
+				limits = positionLimits
+			elseif child.Name == "BodyGyro" and child:IsA("BodyGyro") then
+				limits = gyroLimits
+			end
+			if limits then
+				record.motors[child] = true
+				bindMotor(binding, child, limits)
+			end
+		end
+		record.added = dragger.ChildAdded:Connect(inspect)
+		record.removed = dragger.ChildRemoved:Connect(function(child)
+			if record.motors[child] then
+				record.motors[child] = nil
+				restoreMotor(binding, child)
+			end
+		end)
+		for _, child in ipairs(dragger:GetChildren()) do inspect(child) end
+	end
+
+	local function disable()
+		local binding = active
+		active = nil
+		if not binding then return end
+		binding.added:Disconnect()
+		binding.removed:Disconnect()
+		for dragger in pairs(binding.draggers) do releaseDragger(binding, dragger) end
+	end
+
+	local function setEnabled(enabled)
+		if not enabled then disable(); return end
+		if active then return end
+		local binding = {draggers = {}, motors = {}}
+		active = binding
+		binding.added = workspace.ChildAdded:Connect(function(child) bindDragger(binding, child) end)
+		binding.removed = workspace.ChildRemoved:Connect(function(child) releaseDragger(binding, child) end)
+		for _, child in ipairs(workspace:GetChildren()) do bindDragger(binding, child) end
+	end
+
+	return {setEnabled = setEnabled, cleanup = disable}
+end)()
+
 local function onCharacterAdded(character)
 	if PlayerControlValues.BTools then refreshBtools() end
 	local humanoid = character:WaitForChild("Humanoid", 10)
@@ -1246,6 +1355,7 @@ end
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
+	HardDragger.cleanup()
 	cleanupBtools()
 	infiniteJumpConn:Disconnect()
 	flyEnabled = false
@@ -1597,7 +1707,7 @@ createPlayerToggle(movementToggleSection, "Disable Sits", "DisableSits", false, 
 local toolsSection = playerSection(rightColumn, "Tools", 84, 2)
 
 createPlayerToggle(toolsSection, "BTools", "BTools", false, 28, setBtoolsEnabled)
-createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54)
+createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54, HardDragger.setEnabled)
 
 ---------------------------------------------------------------- Visuals page
 -- Keep page-only locals scoped so the full script stays within Luau register limits.
