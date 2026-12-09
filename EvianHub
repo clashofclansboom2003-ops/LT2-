@@ -1712,15 +1712,13 @@ createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54, HardD
 ---------------------------------------------------------------- Visuals page
 -- Keep page-only locals scoped so the full script stays within Luau register limits.
 do
--- INTERFACE ONLY: these toggles change how the switches look and update
--- VisualValues. They do not change any game lighting, water, boulders, etc.
--- Put your own game logic inside onVisualChanged below.
+-- Lighting switches apply locally. World and building switches remain prototypes.
 
 local VisualValues = {
 	AlwaysDay = false,
 	AlwaysNight = false,
 	RemoveFog = false,
-	Shadows = false,
+	Shadows = true,
 
 	Bridge = false,
 	RemoveBoulders = false,
@@ -1732,11 +1730,112 @@ local VisualValues = {
 
 local visualToggles = {} -- key -> {paint = function}
 
--- Called every time a Visuals toggle changes. Add your game logic here later.
--- key   = e.g. "AlwaysDay", "RemoveFog", "LongWire"
--- value = true (ON) or false (OFF)
-local function onVisualChanged(key, value)
+local lighting = game:GetService("Lighting")
+local clockOverride = nil
+local shadowsOverride = nil
+local fogOverrides = {}
+local fogAddedConn, fogRemovedConn = nil, nil
+local fogSession = nil
+
+-- Track the last value requested by the game so switching off restores it.
+local function overrideProperty(object, property, desired)
+	local entry = {object = object, property = property, original = object[property], desired = desired, active = true}
+	local function enforce()
+		if not entry.active then return end
+		local current = object[property]
+		if current == entry.desired then return end
+		entry.original = current
+		object[property] = entry.desired
+	end
+	entry.connection = object:GetPropertyChangedSignal(property):Connect(enforce)
+	if object[property] ~= desired then object[property] = desired end
+	return entry
 end
+
+local function restoreProperty(entry)
+	if not entry then return end
+	entry.active = false
+	entry.connection:Disconnect()
+	pcall(function()
+		if entry.object[entry.property] == entry.desired then
+			entry.object[entry.property] = entry.original
+		end
+	end)
+end
+
+local function updateClock()
+	local desired = VisualValues.AlwaysDay and 12 or (VisualValues.AlwaysNight and 0 or nil)
+	if desired == nil then
+		restoreProperty(clockOverride)
+		clockOverride = nil
+	elseif not clockOverride then
+		clockOverride = overrideProperty(lighting, "ClockTime", desired)
+	else
+		clockOverride.desired = desired
+		if lighting.ClockTime ~= desired then lighting.ClockTime = desired end
+	end
+end
+
+local function addFogAtmosphere(atmosphere)
+	if not atmosphere:IsA("Atmosphere") or fogOverrides[atmosphere] then return end
+	fogOverrides[atmosphere] = {
+		overrideProperty(atmosphere, "Density", 0),
+		overrideProperty(atmosphere, "Haze", 0),
+	}
+end
+
+local function removeFogAtmosphere(atmosphere)
+	local entries = fogOverrides[atmosphere]
+	if not entries then return end
+	fogOverrides[atmosphere] = nil
+	for _, entry in ipairs(entries) do restoreProperty(entry) end
+end
+
+local function stopNoFog()
+	fogSession = nil
+	if fogAddedConn then fogAddedConn:Disconnect(); fogAddedConn = nil end
+	if fogRemovedConn then fogRemovedConn:Disconnect(); fogRemovedConn = nil end
+	for atmosphere in pairs(fogOverrides) do removeFogAtmosphere(atmosphere) end
+end
+
+local function startNoFog()
+	if fogSession then return end
+	local session = {}
+	fogSession = session
+	fogOverrides[lighting] = {
+		overrideProperty(lighting, "FogStart", 100000),
+		overrideProperty(lighting, "FogEnd", 1000000),
+	}
+	fogAddedConn = lighting.ChildAdded:Connect(function(child)
+		if fogSession == session and child.Parent == lighting then addFogAtmosphere(child) end
+	end)
+	fogRemovedConn = lighting.ChildRemoved:Connect(function(child)
+		if fogSession == session and child.Parent ~= lighting then removeFogAtmosphere(child) end
+	end)
+	for _, child in ipairs(lighting:GetChildren()) do addFogAtmosphere(child) end
+end
+
+local function onVisualChanged(key, value)
+	if key == "AlwaysDay" or key == "AlwaysNight" then
+		updateClock()
+	elseif key == "RemoveFog" then
+		if value then startNoFog() else stopNoFog() end
+	elseif key == "Shadows" and shadowsOverride then
+		shadowsOverride.desired = value
+		if lighting.GlobalShadows ~= value then lighting.GlobalShadows = value end
+	end
+end
+
+-- Shadows start ON, so apply that state when the page is built.
+shadowsOverride = overrideProperty(lighting, "GlobalShadows", VisualValues.Shadows)
+
+gui.Destroying:Connect(function()
+	restoreProperty(shadowsOverride)
+	shadowsOverride = nil
+	restoreProperty(clockOverride)
+	clockOverride = nil
+	stopNoFog()
+end)
 
 local function setVisual(key, value)
 	if VisualValues[key] == value then
