@@ -1091,7 +1091,140 @@ local function applyDisableSits(enabled)
 	bindDisableSits(humanoid)
 end
 
+-- BTools changes only the local data model. Retain the actual instances so
+-- undo can put each one back under its original parent without cloning it.
+local btoolHistory = {}
+local btoolDelete, btoolUndo = nil, nil
+local btoolInputConn, btoolTouchConn, btoolBackpackConn = nil, nil, nil
+
+local function btoolMessage(message)
+	pcall(function()
+		game:GetService("StarterGui"):SetCore("SendNotification", {
+			Title = "BTools", Text = message, Duration = 3,
+		})
+	end)
+end
+
+local function restoreBtoolEntry(entry)
+	local parent = entry.parent
+	if not parent or not parent:IsDescendantOf(game) then return false end
+	local ok = pcall(function() entry.object.Parent = parent end)
+	return ok and entry.object.Parent == parent
+end
+
+local function undoBtoolDelete()
+	if #btoolHistory == 0 then
+		btoolMessage("Nothing to undo")
+		return
+	end
+
+	local index = #btoolHistory
+	if restoreBtoolEntry(btoolHistory[index]) then
+		table.remove(btoolHistory, index)
+	else
+		btoolMessage("Can't restore the most recent part right now")
+	end
+end
+
+local function deleteBtoolTarget(position)
+	local camera = workspace.CurrentCamera
+	local character = localPlayer.Character
+	if not camera or not character then return end
+	local ray = camera:ScreenPointToRay(position.X, position.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {character}
+	params.IgnoreWater = true
+	local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+	local target = result and result.Instance
+	-- Terrain is a singleton and cannot be restored by reparenting it.
+	if not target or target == workspace.Terrain or not target:IsA("BasePart") then return end
+	local parent = target.Parent
+	if not parent then return end
+	local ok = pcall(function() target.Parent = nil end)
+	if ok and target.Parent == nil then
+		table.insert(btoolHistory, {object = target, parent = parent})
+	else
+		btoolMessage("Couldn't delete that part locally")
+	end
+end
+
+local function useBtool(position)
+	local character = localPlayer.Character
+	if not PlayerControlValues.BTools or not character then return end
+	if btoolDelete and btoolDelete.Parent == character then
+		deleteBtoolTarget(position)
+	elseif btoolUndo and btoolUndo.Parent == character then
+		undoBtoolDelete()
+	end
+end
+
+local function destroyBtools()
+	if btoolDelete then btoolDelete:Destroy(); btoolDelete = nil end
+	if btoolUndo then btoolUndo:Destroy(); btoolUndo = nil end
+end
+
+local function refreshBtools()
+	if not PlayerControlValues.BTools then return end
+	local backpack = localPlayer:FindFirstChildOfClass("Backpack")
+	if not backpack then return end
+	local character = localPlayer.Character
+	local function ensureTool(current, name, tip)
+		if current and (current.Parent == backpack or (character and current.Parent == character)) then
+			return current
+		end
+		if current then current:Destroy() end
+		local tool = Instance.new("Tool")
+		tool.Name = name
+		tool.ToolTip = tip
+		tool.RequiresHandle = false
+		tool.CanBeDropped = false
+		tool.Parent = backpack
+		return tool
+	end
+	btoolDelete = ensureTool(btoolDelete, "Delete", "Tap a part to delete it locally")
+	btoolUndo = ensureTool(btoolUndo, "Undo", "Tap to restore the most recent deletion")
+end
+
+local function setBtoolsEnabled(enabled)
+	PlayerControlValues.BTools = enabled
+	if not enabled then
+		if btoolInputConn then btoolInputConn:Disconnect(); btoolInputConn = nil end
+		if btoolTouchConn then btoolTouchConn:Disconnect(); btoolTouchConn = nil end
+		if btoolBackpackConn then btoolBackpackConn:Disconnect(); btoolBackpackConn = nil end
+		destroyBtools()
+		return
+	end
+	if not btoolInputConn then
+		btoolInputConn = UserInputService.InputBegan:Connect(function(input, processed)
+			if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
+				useBtool(input.Position)
+			end
+		end)
+		btoolTouchConn = UserInputService.TouchTapInWorld:Connect(function(position, processedByUI)
+			if not processedByUI then useBtool(position) end
+		end)
+		btoolBackpackConn = localPlayer.ChildAdded:Connect(function(child)
+			if child:IsA("Backpack") then refreshBtools() end
+		end)
+	end
+	refreshBtools()
+end
+
+local function cleanupBtools()
+	setBtoolsEnabled(false)
+	for index = #btoolHistory, 1, -1 do
+		if restoreBtoolEntry(btoolHistory[index]) then
+			table.remove(btoolHistory, index)
+		end
+	end
+	if #btoolHistory > 0 then
+		warn("BTools: some locally deleted parts could not be restored because their parent is unavailable")
+	end
+end
+
 local function onCharacterAdded(character)
+	if PlayerControlValues.BTools then refreshBtools() end
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	if not characterAddedConn then
 		return
@@ -1110,6 +1243,7 @@ end
 characterAddedConn = localPlayer.CharacterAdded:Connect(onCharacterAdded)
 
 gui.Destroying:Connect(function()
+	cleanupBtools()
 	infiniteJumpConn:Disconnect()
 	flyEnabled = false
 	flyGeneration += 1
@@ -1459,7 +1593,7 @@ createPlayerToggle(movementToggleSection, "Disable Sits", "DisableSits", false, 
 
 local toolsSection = playerSection(rightColumn, "Tools", 84, 2)
 
-createPlayerToggle(toolsSection, "BTools", "BTools", false, 28)
+createPlayerToggle(toolsSection, "BTools", "BTools", false, 28, setBtoolsEnabled)
 createPlayerToggle(toolsSection, "Hard Dragger", "HardDragger", false, 54)
 
 ---------------------------------------------------------------- Visuals page
