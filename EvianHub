@@ -1126,11 +1126,14 @@ local function undoBtoolDelete()
 	end
 end
 
-local function deleteBtoolTarget(position)
+local function deleteBtoolTarget(position, isViewportPosition)
 	local camera = workspace.CurrentCamera
 	local character = localPlayer.Character
 	if not camera or not character then return end
-	local ray = camera:ScreenPointToRay(position.X, position.Y)
+	-- TouchTapInWorld supplies viewport coordinates; InputBegan uses screen coordinates.
+	local ray = isViewportPosition
+		and camera:ViewportPointToRay(position.X, position.Y)
+		or camera:ScreenPointToRay(position.X, position.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = {character}
@@ -1149,11 +1152,11 @@ local function deleteBtoolTarget(position)
 	end
 end
 
-local function useBtool(position)
+local function useBtool(position, isViewportPosition)
 	local character = localPlayer.Character
 	if not PlayerControlValues.BTools or not character then return end
 	if btoolDelete and btoolDelete.Parent == character then
-		deleteBtoolTarget(position)
+		deleteBtoolTarget(position, isViewportPosition)
 	elseif btoolUndo and btoolUndo.Parent == character then
 		undoBtoolDelete()
 	end
@@ -1202,7 +1205,7 @@ local function setBtoolsEnabled(enabled)
 			end
 		end)
 		btoolTouchConn = UserInputService.TouchTapInWorld:Connect(function(position, processedByUI)
-			if not processedByUI then useBtool(position) end
+			if not processedByUI then useBtool(position, true) end
 		end)
 		btoolBackpackConn = localPlayer.ChildAdded:Connect(function(child)
 			if child:IsA("Backpack") then refreshBtools() end
