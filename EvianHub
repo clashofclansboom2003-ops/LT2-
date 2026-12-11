@@ -883,7 +883,7 @@ local function buildPlayer()
 	local pg = newPage("Player")
 	local _, lb = card(pg, O(0, 0), O(471, 414), "Movement & Locomotion", "DIRECT ENTRY ENABLED")
 	vlist(lb, 10)
-	addSlider(lb, { id = "player_walkspeed", label = "Walkspeed", icon = Icons.walk, min = 16, max = 250, default = 48, unit = "st/s" })
+	addSlider(lb, { id = "player_walkspeed", label = "Walkspeed", icon = Icons.walk, min = 16, max = 250, default = 16, unit = "st/s" })
 	addSlider(lb, { id = "player_fly_speed", label = "Fly speed", icon = Icons.plane, min = 10, max = 300, default = 85, unit = "st/s" })
 	addSlider(lb, { id = "player_jump_height", label = "Jump power", icon = Icons.up, min = 50, max = 250, default = 50, unit = "jp" })
 	local _, rb = card(pg, O(483, 0), O(333, 200), "Character & Physics")
@@ -2217,6 +2217,7 @@ local function startMovement(hub, player, runService)
 		if humanoid and original then
 			humanoid.WalkSpeed = original.WalkSpeed
 			humanoid.JumpPower = original.JumpPower
+			humanoid.JumpHeight = original.JumpHeight
 			humanoid.UseJumpPower = original.UseJumpPower
 		end
 		humanoid, root, original = nil, nil, nil
@@ -2269,11 +2270,16 @@ local function startMovement(hub, player, runService)
 			humanoid = nextHumanoid
 			if humanoid then
 				original = { WalkSpeed = humanoid.WalkSpeed, JumpPower = humanoid.JumpPower,
-					UseJumpPower = humanoid.UseJumpPower }
+					JumpHeight = humanoid.JumpHeight, UseJumpPower = humanoid.UseJumpPower }
+				-- Match the Walkspeed slider to the character's real starting value.
+				-- This keeps execution neutral even if the game uses a non-standard base speed.
+				if hub.Controls.player_walkspeed then
+					hub.Controls.player_walkspeed.set(original.WalkSpeed, true)
+				end
 				bindWalkspeed(humanoid)
 				bindDisableSits(humanoid)
-				humanoid.UseJumpPower = true
-				humanoid.JumpPower = hub.State.player_jump_height
+				-- Do not change the game's jump mode or jump strength on execution.
+				-- The jump slider only takes control after the user changes it.
 			end
 		end
 		if nextRoot ~= root then stopFlight() root = nextRoot end
@@ -2303,7 +2309,10 @@ local function startMovement(hub, player, runService)
 		if humanoid then humanoid.WalkSpeed = value end
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_jump_height", function(value)
-		if humanoid then humanoid.UseJumpPower = true humanoid.JumpPower = value end
+		if humanoid then
+			humanoid.UseJumpPower = true
+			humanoid.JumpPower = value
+		end
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_disable_sits", function(enabled)
 		if enabled then bindDisableSits() else unbindDisableSits() end
