@@ -3252,6 +3252,613 @@ end)
 screenGui.Destroying:Connect(GetTree.cleanup)
 
 ---------------------------------------------------------------------
+-- DISMEMBER TREE: original Old Evian Hub worker adapted to the current hub
+---------------------------------------------------------------------
+local DismemberTree = (function()
+    local job, inputConn, touchConn
+    local selecting = false
+    local lastNotice, lastNoticeAt = nil, 0
+    local button = Hub.Controls.wood_dismember_tree and Hub.Controls.wood_dismember_tree.frame
+    local function paint(on)
+        if button and button.Parent then button.Text = on and "╱  Stop Dismember" or "╱  Dismember tree" end
+    end
+    local Notifications = {}
+    function Notifications.show(title, message)
+        toast("info", tostring(title) .. " · " .. tostring(message))
+        return true
+    end
+    function Notifications.update(_, message)
+        if message == lastNotice or os.clock() - lastNoticeAt < 1.5 then return end
+        lastNotice, lastNoticeAt = message, os.clock()
+        toast("info", "Dismember Tree · " .. tostring(message))
+    end
+    function Notifications.clear() end
+    local function disconnectSelection()
+        if inputConn then inputConn:Disconnect(); inputConn = nil end
+        if touchConn then touchConn:Disconnect(); touchConn = nil end
+        selecting = false
+    end
+    local function notice(message)
+        if job and job.notice then
+            Notifications.update(job.notice, message)
+        else
+            Notifications.show("Dismember Tree", message, 4, "DismemberTree")
+        end
+    end
+    local function finish(current, message, destroyed)
+        if job ~= current then return end
+        disconnectSelection()
+        job = nil
+        
+        paint(false)
+        if current.humanoid and current.character == LocalPlayer.Character
+            and current.axe and current.axe.Parent == current.character then
+            pcall(function()
+                if current.previous and current.previous.Parent then
+                    current.humanoid:EquipTool(current.previous)
+                else
+                    current.humanoid:UnequipTools()
+                end
+            end)
+        end
+        if current.origin and current.root and current.character == LocalPlayer.Character
+            and current.humanoid and current.humanoid.Health > 0 and current.root.Parent == current.character then
+            pcall(function() current.root.CFrame = current.origin end)
+        end
+        -- Remove the temporary support after returning the character, including
+        -- on cancellation, errors, respawn and GUI destruction.
+        if current.branchSupport then
+            current.branchSupport:Destroy()
+            current.branchSupport = nil
+        end
+        if not destroyed then
+            Notifications.clear("DismemberTree")
+            Notifications.show("Dismember Tree", message, 6, "DismemberTree")
+        end
+    end
+    local function alive(current)
+        return job == current and not current.cancelled and current.character == LocalPlayer.Character
+            and current.humanoid and current.humanoid.Parent == current.character
+            and current.root and current.root.Parent == current.character and current.humanoid.Health > 0
+    end
+    local function ownerIsLocal(tree)
+        local owner = tree and tree:FindFirstChild("Owner")
+        return owner and owner:IsA("ObjectValue") and owner.Value == LocalPlayer
+    end
+    local function selectedTree(target)
+        local logs = workspace:FindFirstChild("LogModels")
+        if not logs then return nil, "Felled trees are not loaded yet." end
+        local model = target
+        while model and model.Parent ~= logs do model = model.Parent end
+        if not model or not model:IsA("Model") then
+            return nil, "Tap a tree you have already cut down."
+        end
+        if not ownerIsLocal(model) then return nil, "Tap a felled tree that belongs to you." end
+        local treeClass = model:FindFirstChild("TreeClass")
+        local cut = model:FindFirstChild("CutEvent")
+        if not treeClass or not treeClass:IsA("StringValue") or not cut then
+            return nil, "That tree's cutting data is not loaded yet."
+        end
+        return model, nil, treeClass.Value
+    end
+    local function axeStats(tool, class, axeClasses)
+        local name = tool:FindFirstChild("ToolName")
+        if not name or not name:IsA("StringValue") then return end
+        local module = axeClasses:FindFirstChild("AxeClass_" .. name.Value)
+        if not module or not module:IsA("ModuleScript") then return end
+        local ok, stats = pcall(function() return require(module).new() end)
+        if not ok or type(stats) ~= "table" then return end
+        local special = type(stats.SpecialTrees) == "table" and stats.SpecialTrees[class]
+        local damage = type(special) == "table" and special.Damage or stats.Damage
+        local cooldown = type(special) == "table" and special.SwingCooldown or stats.SwingCooldown
+        if type(damage) ~= "number" or damage <= 0 or damage ~= damage or damage == math.huge
+            or type(cooldown) ~= "number" or cooldown <= 0 or cooldown ~= cooldown or cooldown == math.huge then return end
+        return {damage = damage, cooldown = math.max(cooldown, 0.1)}
+    end
+    local function findAxe(current, class, axeClasses)
+        local best, bestStats
+        local containers = {current.character}
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack then table.insert(containers, backpack) end
+        for _, container in ipairs(containers) do
+            for _, item in ipairs(container:GetChildren()) do
+                if item:IsA("Tool") then
+                    local stats = axeStats(item, class, axeClasses)
+                    if stats and (not bestStats or stats.damage > bestStats.damage) then
+                        best, bestStats = item, stats
+                    end
+                end
+            end
+        end
+        return best, bestStats
+    end
+    -- Process leaf branches first so each detached piece contains no uncut child branches.
+    local function nextBranch(tree, completed, blocked)
+        local nodes, count = {}, 0
+        for _, part in ipairs(tree:GetChildren()) do
+            if part:IsA("BasePart") and part.Name == "WoodSection" then
+                local id = part:FindFirstChild("ID")
+                local parent = part:FindFirstChild("ParentID")
+                if not id or not id:IsA("ValueBase") or type(id.Value) ~= "number"
+                    or nodes[id.Value] or (parent and (not parent:IsA("ValueBase") or type(parent.Value) ~= "number")) then
+                    return nil, "Tree branch data is incomplete; move closer and retry."
+                end
+                nodes[id.Value] = {part = part, parent = parent and parent.Value, children = 0}
+                count += 1
+            end
+        end
+        if count == 0 then return nil, "No wood sections are loaded for that tree." end
+        local roots, branches = 0, 0
+        for id, node in pairs(nodes) do
+            if node.parent and nodes[node.parent] and node.parent ~= id then
+                if not completed[id] then
+                    branches += 1
+                    if not completed[node.parent] then nodes[node.parent].children += 1 end
+                end
+            else
+                roots += 1
+            end
+        end
+        if roots ~= 1 then return nil, "Tree branch data is incomplete; move closer and retry." end
+        if branches == 0 then return nil, nil end
+        local blockedLeaf = false
+        for id, node in pairs(nodes) do
+            if not completed[id] and node.parent and node.parent ~= id and nodes[node.parent] and node.children == 0 then
+                if not blocked[id] then
+                    return {id = id, part = node.part, length = node.part.Size.Y}
+                end
+                blockedLeaf = true
+            end
+        end
+        if blockedLeaf then return nil, "blocked" end
+        return nil, "Could not resolve the tree's branch joints; stopped."
+    end
+    -- Try an end-junction cut when child sections connect at the parent's tip.
+    -- A public LT2 implementation cuts at the root section's full length.
+    local function junctionBranch(tree, tried, blocked)
+        local parts, root, roots = {}, nil, 0
+        for _, part in ipairs(tree:GetChildren()) do
+            if part:IsA("BasePart") and part.Name == "WoodSection" then
+                local id, parent = part:FindFirstChild("ID"), part:FindFirstChild("ParentID")
+                if not id or not id:IsA("ValueBase") or type(id.Value) ~= "number"
+                    or parts[id.Value] or (parent and (not parent:IsA("ValueBase") or type(parent.Value) ~= "number")) then
+                    return nil
+                end
+                parts[id.Value] = {part = part, id = id.Value, parent = parent and parent.Value}
+            end
+        end
+        for id, node in pairs(parts) do
+            if not node.parent or not parts[node.parent] or node.parent == id then
+                root, roots = node, roots + 1
+            end
+        end
+        if roots ~= 1 or not root or tried[root.part] or blocked[root.id] or root.part.Size.Y <= 0.1 then return nil end
+        local children = {}
+        for _, node in pairs(parts) do
+            if node.parent == root.id and node ~= root then
+                local joint = node.part.CFrame:PointToWorldSpace(Vector3.new(0, -node.part.Size.Y / 2, 0))
+                local relative = root.part.CFrame:PointToObjectSpace(joint)
+                local height = relative.Y + root.part.Size.Y / 2
+                if math.abs(height - root.part.Size.Y) > 0.35 then return nil end
+                table.insert(children, node.part)
+            end
+        end
+        if #children == 0 then return nil end
+        return {id = root.id, part = root.part, length = root.part.Size.Y,
+            height = root.part.Size.Y, junction = true, children = children}
+    end
+    -- Ground positions work for low branches. For elevated ones, check an
+    -- unobstructed player-sized area and use a temporary local support.
+    local function branchApproach(current, tree, branch, cutHeight)
+        local targetHeight = cutHeight or math.min(0.3, branch.Size.Y / 2)
+        local targetPoint = branch.CFrame:PointToWorldSpace(Vector3.new(0, -branch.Size.Y / 2 + targetHeight, 0))
+        -- Reuse a nearby, clear standing position. In particular, keep any
+        -- existing local support in place while using it.
+        if current.humanoid.FloorMaterial ~= Enum.Material.Air
+            and (current.root.Position - targetPoint).Magnitude <= 6 then
+            local excluded = current.branchSupport and {current.character, current.branchSupport} or {current.character}
+            local boxParams = OverlapParams.new()
+            boxParams.FilterType = Enum.RaycastFilterType.Exclude
+            boxParams.FilterDescendantsInstances = excluded
+            boxParams.RespectCanCollide = true
+            local rayParams = RaycastParams.new()
+            rayParams.FilterType = Enum.RaycastFilterType.Exclude
+            rayParams.FilterDescendantsInstances = excluded
+            rayParams.RespectCanCollide, rayParams.IgnoreWater = true, true
+            local clear = workspace:GetPartBoundsInBox(current.root.CFrame, Vector3.new(3, 4, 3), boxParams)
+            local obstacle = workspace:Raycast(current.root.Position, targetPoint - current.root.Position, rayParams)
+            if #clear == 0 and (not obstacle or obstacle.Instance == branch) then
+                return current.root.Position, false, true
+            end
+        end
+        if not cutHeight then
+            local groundJob = {character = current.character, humanoid = current.humanoid,
+                root = current.root, snowSupport = current.branchSupport}
+            local ground = GetTree.findApproach(groundJob, tree, branch)
+            if ground then return ground, false end
+        end
+        local aim = branch.CFrame:PointToWorldSpace(Vector3.new(0, -branch.Size.Y / 2 + (cutHeight or math.min(0.3, branch.Size.Y / 2)), 0))
+        local excluded = current.branchSupport and {current.character, current.branchSupport} or {current.character}
+        local rayParams = RaycastParams.new()
+        rayParams.FilterType = Enum.RaycastFilterType.Exclude
+        rayParams.FilterDescendantsInstances = excluded
+        rayParams.RespectCanCollide = true
+        rayParams.IgnoreWater = true
+        local overlapParams = OverlapParams.new()
+        overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+        overlapParams.FilterDescendantsInstances = excluded
+        overlapParams.RespectCanCollide = true
+        local height = math.max(3, current.humanoid.HipHeight + current.root.Size.Y / 2 + 0.25)
+        local radius = math.max(4, math.max(branch.Size.X, branch.Size.Z) / 2 + 2)
+        -- Junction cuts can be far from the section's base, so search around
+        -- the actual cut point rather than the base used by Get Tree.
+        if cutHeight then
+            local groundParams = RaycastParams.new()
+            groundParams.FilterType = Enum.RaycastFilterType.Exclude
+            groundParams.FilterDescendantsInstances = current.branchSupport
+                and {current.character, tree, current.branchSupport} or {current.character, tree}
+            groundParams.RespectCanCollide, groundParams.IgnoreWater = true, true
+            for ring = 0, 2 do
+                local r = radius + ring * 2
+                if r > 16 then break end
+                for step = 0, 15 do
+                    local angle = step * math.pi / 8
+                    local center = aim + Vector3.new(math.cos(angle) * r, 0, math.sin(angle) * r)
+                    local floor = workspace:Raycast(center + Vector3.new(0, 5, 0), Vector3.new(0, -15, 0), groundParams)
+                    if floor and floor.Normal.Y >= 0.55 and math.abs(floor.Position.Y - aim.Y) <= 5 then
+                        local standing = floor.Position + Vector3.new(0, height, 0)
+                        local clearance = workspace:GetPartBoundsInBox(CFrame.new(standing), Vector3.new(3, 4, 3), overlapParams)
+                        if #clearance == 0 then
+                            local obstacle = workspace:Raycast(standing, aim - standing, rayParams)
+                            if not obstacle or obstacle.Instance == branch then return standing, false end
+                        end
+                    end
+                end
+            end
+        end
+        for ring = 0, 2 do
+            local r = radius + ring * 2
+            if r > 16 then break end
+            for step = 0, 15 do
+                local angle = step * math.pi / 8
+                local standing = aim + Vector3.new(math.cos(angle) * r, 0, math.sin(angle) * r)
+                local supportCenter = standing - Vector3.new(0, height + 0.25, 0)
+                local bodyClear = workspace:GetPartBoundsInBox(CFrame.new(standing), Vector3.new(3, 4, 3), overlapParams)
+                local supportClear = workspace:GetPartBoundsInBox(CFrame.new(supportCenter), Vector3.new(4, 0.5, 4), overlapParams)
+                if #bodyClear == 0 and #supportClear == 0 then
+                    -- Part overlap checks do not cover terrain. Reject occupied
+                    -- terrain voxels in the body and support area conservatively.
+                    local terrain = workspace:FindFirstChildOfClass("Terrain")
+                    local terrainClear = false
+                    if terrain then
+                        local ok, clear = pcall(function()
+                            local lower = supportCenter - Vector3.new(2, 0.25, 2)
+                            local upper = standing + Vector3.new(2, 2, 2)
+                            local _, occupancy = terrain:ReadVoxels(Region3.new(lower, upper):ExpandToGrid(4), 4)
+                            for _, plane in ipairs(occupancy) do
+                                for _, row in ipairs(plane) do
+                                    for _, filled in ipairs(row) do
+                                        if filled > 0 then return false end
+                                    end
+                                end
+                            end
+                            return true
+                        end)
+                        terrainClear = ok and clear
+                    end
+                    local vertical = terrainClear and workspace:Raycast(standing - Vector3.new(0, 2, 0), Vector3.new(0, 4, 0), rayParams)
+                    local obstacle = workspace:Raycast(standing, aim - standing, rayParams)
+                    if terrainClear and not vertical and (not obstacle or obstacle.Instance == branch) then
+                        return standing, true
+                    end
+                end
+            end
+        end
+        return nil
+    end
+    local function moveToBranch(current, position, elevated)
+        if elevated then
+            local height = math.max(3, current.humanoid.HipHeight + current.root.Size.Y / 2 + 0.25)
+            if not current.branchSupport then
+                local support = Instance.new("Part")
+                current.branchSupport = support
+                support.Name = "EvianBranchSupport"
+                support.Size = Vector3.new(4, 0.5, 4)
+                support.Anchored = true
+                support.CanCollide = true
+                support.CanTouch = false
+                support.Transparency = 1
+                support.CastShadow = false
+            end
+            current.branchSupport.CFrame = CFrame.new(position - Vector3.new(0, height + 0.25, 0))
+            current.branchSupport.Parent = workspace
+            current.root.CFrame = CFrame.new(position)
+        else
+            current.root.CFrame = CFrame.new(position)
+            if current.branchSupport then
+                current.branchSupport:Destroy()
+                current.branchSupport = nil
+            end
+        end
+    end
+    local function branchChanged(branch, tree)
+        local part = branch.part
+        if branch.junction then
+            -- A tip cut may detach children without shortening the parent.
+            for _, child in ipairs(branch.children) do
+                if child.Parent ~= tree then return true end
+            end
+        end
+        return not part:IsDescendantOf(tree) or part.Size.Y < branch.length - 0.15
+    end
+    -- Follow only the actual WoodSection objects from the selected tree.
+    -- Nearby matching logs alone are not sufficient proof of origin.
+    local function collectPieces(logs, originals, class)
+        local result, seen = {}, {}
+        for part in pairs(originals) do
+            local model = part.Parent
+            if not model or not model:IsA("Model") or model.Parent ~= logs then
+                return nil, "A tree piece is still missing or unloaded."
+            end
+            local kind = model:FindFirstChild("TreeClass")
+            if not ownerIsLocal(model) or not kind or not kind:IsA("StringValue") or kind.Value ~= class
+                or not model:FindFirstChild("CutEvent") then
+                return nil, "A tree piece is not ready or ownership changed."
+            end
+            if not seen[model] then
+                -- Never cut a model containing sections outside this selection.
+                for _, section in ipairs(model:GetChildren()) do
+                    if section:IsA("BasePart") and section.Name == "WoodSection" and not originals[section] then
+                        return nil, "Could not identify every section of a tree piece safely."
+                    end
+                end
+                seen[model] = true
+                table.insert(result, model)
+            end
+        end
+        return result
+    end
+    local function run(current, tree, class)
+        if (Hub.State.floating_fly == true) then return "Turn Fly off before dismembering a tree." end
+        local storage = game:GetService("ReplicatedStorage")
+        local interaction = storage:FindFirstChild("Interaction")
+        local proxy = interaction and interaction:FindFirstChild("RemoteProxy")
+        local axeClasses = storage:FindFirstChild("AxeClasses")
+        if not proxy or not proxy:IsA("RemoteEvent") or not axeClasses then
+            return "LT2 cutting controls are not loaded; try again."
+        end
+        local axe, stats = findAxe(current, class, axeClasses)
+        if not axe then return "An axe with usable stats is needed." end
+        current.previous = current.character:FindFirstChildOfClass("Tool")
+        current.axe = axe
+        current.humanoid:EquipTool(axe)
+        if axe.Parent ~= current.character then return "Could not equip the selected axe." end
+        local logs = workspace:FindFirstChild("LogModels")
+        if not logs then return "Felled trees are not loaded yet." end
+        local originals = {}
+        for _, section in ipairs(tree:GetChildren()) do
+            if section:IsA("BasePart") and section.Name == "WoodSection" then originals[section] = true end
+        end
+        if not next(originals) then return "No wood sections are loaded for that tree." end
+        local completedByModel, blockedByModel, tried, count = {}, {}, {}, 0
+        local nextAllowedHit = 0
+        while alive(current) and count < 256 do
+            local pieces, pieceError = collectPieces(logs, originals, class)
+            if not pieces then return pieceError .. " Stopped after " .. count .. " cut(s)." end
+            if axe.Parent ~= current.character then return "Axe was unequipped; stopped after " .. count .. " cut(s)." end
+            local branch, piece, completed, blocked
+            local blockedAny = false
+            for _, model in ipairs(pieces) do
+                local done = completedByModel[model] or {}
+                local unavailable = blockedByModel[model] or {}
+                completedByModel[model], blockedByModel[model] = done, unavailable
+                local candidate, problem = nextBranch(model, done, unavailable)
+                if problem and problem ~= "blocked" then return problem end
+                if problem == "blocked" then blockedAny = true end
+                if candidate then
+                    piece, completed, blocked = model, done, unavailable
+                    branch = junctionBranch(model, tried, unavailable) or candidate
+                    break
+                end
+            end
+            if not branch then
+                if blockedAny then return "No clear spot near the remaining branches; stopped after " .. count .. "." end
+                return "Finished " .. count .. " cut(s). Check the logs."
+            end
+            tree = piece
+            if branch.length <= 0.05 then
+                return "A branch is too small to cut safely; stopped after " .. count .. "."
+            end
+            do
+                local approach, elevated, alreadyThere = branchApproach(current, tree, branch.part, branch.height)
+                if not approach then
+                    if branch.junction then
+                        tried[branch.part] = true -- Fall back to the original leaf cuts.
+                    else
+                        blocked[branch.id] = true
+                    end
+                    continue
+                end
+                if not alreadyThere then
+                    moveToBranch(current, approach, elevated)
+                    task.wait(0.3)
+                end
+                if not alive(current) then break end
+                notice("Cutting branch " .. (count + 1) .. "...")
+                local cutData = {tool = axe, height = branch.height or math.min(0.3, branch.length / 2),
+                    sectionId = branch.id, faceVector = Vector3.new(1, 0, 0),
+                    hitPoints = stats.damage, cooldown = stats.cooldown, cuttingClass = "Axe"}
+                local deadline = os.clock() + math.clamp(stats.cooldown * 120, 30, 120)
+                local nextHit, nextHitCheck = nextAllowedHit, 0
+                local hitCheckInterval = math.min(stats.cooldown, 0.2)
+                local changed, sent = false, false
+                while alive(current) and os.clock() < deadline do
+                    if not tree.Parent or not ownerIsLocal(tree) or axe.Parent ~= current.character
+                        or not tree:FindFirstChild("CutEvent") then break end
+                    if branchChanged(branch, tree) then changed = sent; break end
+                    -- Check completion more often while retaining the axe
+                    -- attempt interval and its normal cooldown.
+                    if os.clock() >= nextHitCheck then
+                        if os.clock() >= nextHit then
+                            proxy:FireServer(tree.CutEvent, cutData)
+                            sent = true
+                            nextHit = os.clock() + stats.cooldown
+                            nextAllowedHit = nextHit
+                        end
+                        nextHitCheck = os.clock() + hitCheckInterval
+                    end
+                    task.wait(math.min(0.05, math.max(0, nextHitCheck - os.clock())))
+                end
+                if not alive(current) then break end
+                if not changed and sent then changed = branchChanged(branch, tree) end
+                if not changed then
+                    if branch.junction and sent and tree.Parent == logs and ownerIsLocal(tree)
+                        and tree:FindFirstChild("CutEvent") and axe.Parent == current.character
+                        and branch.part:IsDescendantOf(tree) then
+                        tried[branch.part] = true
+                        notice("Junction did not split; trying individual branches...")
+                        continue
+                    end
+                    return "A branch cut was not confirmed; stopped after " .. count .. "."
+                end
+                if not branch.junction then
+                    -- A size change alone can precede detachment. The original
+                    -- section must move away or shrink to a short cut stub.
+                    local verifyUntil = os.clock() + 2
+                    while alive(current) and branch.part:IsDescendantOf(tree)
+                        and branch.part.Size.Y > cutData.height + 0.35 and os.clock() < verifyUntil do
+                        task.wait(0.05)
+                    end
+                    if not alive(current) then break end
+                    if branch.part:IsDescendantOf(tree) and branch.part.Size.Y > cutData.height + 0.35 then
+                        return "Could not confirm branch separation; stopped after " .. count .. "."
+                    end
+                end
+                if branch.junction then tried[branch.part] = true else completed[branch.id] = true end
+                blockedByModel = {} -- A cut may open a path to another piece.
+                count += 1
+                -- Replication can reparent pieces after the section changes.
+                -- Never infer provenance from nearby models while waiting.
+                local settleAt, junctionGrace, readyPieces = os.clock() + 3, os.clock() + 0.8, nil
+                while alive(current) and os.clock() < settleAt do
+                    readyPieces = collectPieces(logs, originals, class)
+                    if readyPieces then
+                        local split = true
+                        if branch.junction then
+                            for _, child in ipairs(branch.children) do
+                                if child.Parent == tree then split = false; break end
+                            end
+                        end
+                        if split or os.clock() >= junctionGrace then break end
+                    end
+                    task.wait(0.1)
+                end
+                if not alive(current) then break end
+                if not readyPieces then return "Could not track every tree piece safely; stopped after " .. count .. " cut(s)." end
+            end
+        end
+        if current.cancelled then return "Stopped after " .. count .. " branch(es)." end
+        if count >= 256 then return "Stopped at the branch limit; check the remaining tree." end
+        return "Character changed; stopped after " .. count .. " branch(es)."
+    end
+    local function selectAt(current, position, viewport)
+        if job ~= current or not selecting then return end
+        local camera = workspace.CurrentCamera
+        if not camera or not current.character then notice("Your character or camera is not ready."); return end
+        local ray = viewport and camera:ViewportPointToRay(position.X, position.Y)
+            or camera:ScreenPointToRay(position.X, position.Y)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {current.character}
+        params.IgnoreWater = true
+        local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+        local tree, problem, class = selectedTree(result and result.Instance)
+        if not tree then notice(problem); return end
+        if not alive(current) then finish(current, "Character changed; selection stopped."); return end
+        current.origin = current.root.CFrame
+        -- Keep the selection tap from reaching BTools even if its listener was
+        -- connected after the selection listener during the same input event.
+        disconnectSelection()
+        notice("Tree selected. Preparing to cut branches...")
+        task.spawn(function()
+            local ok, result = pcall(run, current, tree, class)
+            if not ok then
+                warn("Evian Dismember Tree:", result)
+                result = "Dismembering stopped; check the console for details."
+            end
+            finish(current, result, current.destroyed)
+        end)
+    end
+    local function stop()
+        if not job then return end
+        local current = job
+        current.cancelled = true
+        if selecting then finish(current, "Selection cancelled.") else notice("Stopping...") end
+    end
+    local function start()
+        if job then stop(); return end
+        if GetTree.isActive() then
+            Notifications.show("Dismember Tree", "Stop Get Tree before starting.", 4, "DismemberTree")
+            return
+        end
+        if (Hub.State.floating_fly == true) then
+            Notifications.show("Dismember Tree", "Turn Fly off before starting.", 4, "DismemberTree")
+            return
+        end
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not root or humanoid.Health <= 0 then
+            Notifications.show("Dismember Tree", "Your character is not ready.", 4, "DismemberTree")
+            return
+        end
+        local current = {character = character, humanoid = humanoid, root = root}
+        job = current
+        selecting = true
+        paint(true)
+        Notifications.clear("DismemberTree")
+        current.notice = Notifications.show("Dismember Tree", "Tap your felled tree to dismember it. Tap Stop in Wood to cancel.")
+        inputConn = UserInputService.InputBegan:Connect(function(input, processed)
+            if processed then return end
+            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+                selectAt(current, input.Position, false)
+            elseif input.KeyCode == Enum.KeyCode.Escape then
+                stop()
+            end
+        end)
+        touchConn = UserInputService.TouchTapInWorld:Connect(function(position, processed)
+            if not processed then selectAt(current, position, true) end
+        end)
+        -- Keep the current hub open while the operation runs.
+        task.delay(60, function()
+            if job == current and selecting then finish(current, "Tree selection timed out.") end
+        end)
+    end
+    local respawnConn = LocalPlayer.CharacterAdded:Connect(function()
+        if job then
+            local current = job
+            current.cancelled = true
+            finish(current, "Character changed; dismembering stopped.")
+        end
+    end)
+    local function cleanup()
+        respawnConn:Disconnect()
+        if job then
+            local current = job
+            current.cancelled, current.destroyed = true, true
+            finish(current, "Stopped.", true)
+        end
+    end
+    return { start = start, cleanup = cleanup, isActive = function() return job ~= nil end }
+end)()
+
+Hub:On("wood_dismember_tree", function()
+    DismemberTree.start()
+end)
+screenGui.Destroying:Connect(DismemberTree.cleanup)
+
+
+---------------------------------------------------------------------
 -- 11. GUI-LOCAL BEHAVIOUR (wired through the same public callback system)
 ---------------------------------------------------------------------
 Hub:On("settings_theme_preset", function(name) applyTheme(name) end)
