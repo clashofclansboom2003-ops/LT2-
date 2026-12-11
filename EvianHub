@@ -523,10 +523,10 @@ local function addToggle(parent, spec)
 		lbl(row, (spec.icon and (spec.icon .. "  ") or "") .. spec.label, O(14, 14), N(1, -80, 0, 22), { Font = F.bold, TextSize = 13 })
 		lbl(row, spec.desc or "", O(14, 44), N(1, -28, 0, 44), { TextColor3 = "@sub", TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 	elseif spec.desc then
-		lbl(row, spec.label, O(14, 8), N(1, -80, 0, 18), { Font = F.bold, TextSize = spec.labelSize or 12 })
+		lbl(row, spec.label, O(14, 8), N(1, -80, 0, 18), { Font = F.bold, TextSize = 12 })
 		lbl(row, spec.desc, O(14, 27), N(1, -80, 0, 16), { TextColor3 = "@sub", TextSize = 11 })
 	else
-		lbl(row, spec.label, O(14, 0), N(1, -80, 1, 0), { TextSize = spec.labelSize or 12 })
+		lbl(row, spec.label, O(14, 0), N(1, -80, 1, 0), { TextSize = 12 })
 	end
 	local sw = makeSwitch(row, card_ and N(1, -14, 0, 26) or N(1, -14, 0.5, 0))
 	local function set(on, silent)
@@ -898,27 +898,18 @@ end
 
 local function buildVisuals()
 	local pg = newPage("Visuals")
-	pg.CanvasSize = O(0, 0)
-	pg.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	pad(pg, 8, 8, 8, 8)
-	vlist(pg, 10)
-
-	local lightingCard = stackCard(pg, "Lighting", "CLIENT")
-	addToggle(lightingCard, { id = "visuals_always_day", label = "Always Day", default = false, labelSize = 16 })
-	addToggle(lightingCard, { id = "visuals_always_night", label = "Always Night", default = false, labelSize = 16 })
-	addToggle(lightingCard, { id = "visuals_remove_fog", label = "Remove Fog", default = false, labelSize = 16 })
-	addToggle(lightingCard, { id = "visuals_shadows", label = "Shadows", default = false, labelSize = 16 })
-
-	local worldCard = stackCard(pg, "World Modifications", "CLIENT")
-	addToggle(worldCard, { id = "visuals_bridge", label = "Bridge", default = false, labelSize = 16 })
-	addToggle(worldCard, { id = "visuals_remove_boulders", label = "Remove Boulders", default = false, labelSize = 16 })
-	addToggle(worldCard, { id = "visuals_walk_on_water", label = "Walk on Water", default = false, labelSize = 16 })
-	addToggle(worldCard, { id = "visuals_remove_water", label = "Remove Water", default = false, labelSize = 16 })
-
-	local buildingCard = stackCard(pg, "Building Enhancements", "CLIENT")
-	addToggle(buildingCard, { id = "visuals_long_wire", label = "Long Wire", default = false, labelSize = 16 })
+	local _, lb = card(pg, O(0, 0), O(402, 414), "Lighting & Atmosphere", "RENDERING")
+	vlist(lb, 8)
+	addGroupSegmented(lb, { id = "visuals_day_night", label = "Always day / night", options = { "Default", "Always day", "Always night" }, default = "Always day" })
+	addToggle(lb, { id = "visuals_remove_fog", label = "Remove fog", desc = "Clears atmospheric haze across all biomes", default = true })
+	addToggle(lb, { id = "visuals_shadows", label = "Shadows", desc = "Toggle global terrain and tree shadows", default = false })
+	local _, rb = card(pg, O(414, 0), O(402, 414), "World & Terrain Visibility", "ENVIRONMENT")
+	vlist(rb, 8)
+	addToggle(rb, { id = "visuals_bridge_visibility", label = "Bridge visibility", desc = "Show or hide drawbridge structure", default = true })
+	addToggle(rb, { id = "visuals_remove_boulders", label = "Remove boulders", desc = "Clears volcano and safari rock obstacles", default = false })
+	addGroupSegmented(rb, { id = "visuals_water_mode", label = "Walk / remove water", options = { "Normal", "Walk water", "Remove" }, default = "Normal" })
+	addToggle(rb, { id = "visuals_long_wire", label = "Long wire", default = false })
 end
-
 local function buildWood()
 	local pg = newPage("Wood")
 	local _, ta = card(pg, O(0, 0), O(332, 202), "Tree Acquisition", "PRIMARY")
@@ -2364,8 +2355,8 @@ local function startVisuals(hub)
 	local active = true
 	local listeners = {}
 	local values = {
-		AlwaysDay = false, AlwaysNight = false, RemoveFog = false, Shadows = false,
-		Bridge = false, RemoveBoulders = false, WalkOnWater = false, RemoveWater = false,
+		AlwaysDay = true, AlwaysNight = false, RemoveFog = true, Shadows = false,
+		Bridge = true, RemoveBoulders = false, WalkOnWater = false, RemoveWater = false,
 		LongWire = false,
 	}
 
@@ -2661,28 +2652,41 @@ local function startVisuals(hub)
 		end
 	end
 
-	local function bind(id, key)
+	local function bindToggle(id, key)
 		listeners[#listeners + 1] = hub:On(id, function(enabled)
 			if not active then return end
 			enabled = enabled == true
 			if values[key] == enabled then return end
-			if enabled and key == "AlwaysDay" then
-				hub:SetControl("visuals_always_night", false)
-			elseif enabled and key == "AlwaysNight" then
-				hub:SetControl("visuals_always_day", false)
-			end
 			apply(key, enabled)
 		end)
 	end
-	bind("visuals_always_day", "AlwaysDay")
-	bind("visuals_always_night", "AlwaysNight")
-	bind("visuals_remove_fog", "RemoveFog")
-	bind("visuals_shadows", "Shadows")
-	bind("visuals_bridge", "Bridge")
-	bind("visuals_remove_boulders", "RemoveBoulders")
-	bind("visuals_walk_on_water", "WalkOnWater")
-	bind("visuals_remove_water", "RemoveWater")
-	bind("visuals_long_wire", "LongWire")
+
+	-- These are the original GUI's existing segmented controls; keep their layout and options.
+	listeners[#listeners + 1] = hub:On("visuals_day_night", function(option)
+		if not active then return end
+		local day = option == "Always day"
+		local night = option == "Always night"
+		if values.AlwaysDay ~= day then apply("AlwaysDay", day) end
+		if values.AlwaysNight ~= night then apply("AlwaysNight", night) end
+	end)
+
+	bindToggle("visuals_remove_fog", "RemoveFog")
+	bindToggle("visuals_shadows", "Shadows")
+	bindToggle("visuals_bridge_visibility", "Bridge")
+	bindToggle("visuals_remove_boulders", "RemoveBoulders")
+	listeners[#listeners + 1] = hub:On("visuals_water_mode", function(option)
+		if not active then return end
+		local walk = option == "Walk water"
+		local remove = option == "Remove"
+		if values.WalkOnWater ~= walk then apply("WalkOnWater", walk) end
+		if values.RemoveWater ~= remove then apply("RemoveWater", remove) end
+	end)
+	bindToggle("visuals_long_wire", "LongWire")
+
+	-- Apply the same defaults already displayed by the original controls.
+	apply("AlwaysDay", true)
+	apply("RemoveFog", true)
+	apply("Bridge", true)
 
 	return function()
 		if not active then return end
