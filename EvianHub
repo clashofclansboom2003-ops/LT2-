@@ -1782,11 +1782,6 @@ local function startMovement(hub, player, runService)
 		preventSitting()
 	end
 
-	local function disconnectAll(list)
-		for _, connection in ipairs(list) do connection:Disconnect() end
-		table.clear(list)
-	end
-
 	local function stopFlight()
 		if flightConnection then flightConnection:Disconnect() flightConnection = nil end
 		if velocity then velocity:Destroy() velocity = nil end
