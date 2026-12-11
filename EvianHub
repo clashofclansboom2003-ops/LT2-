@@ -1,7 +1,7 @@
 --[[
 	EVIAN HUB  -  Luau client UI and movement controls     Created by Mystic
 	-----------------------------------------------------------------------
-	Walk speed, jump power and flight are connected. Other feature controls remain UI-only.
+	Walk speed, jump power, flight and infinite jump are connected. Other feature controls remain UI-only.
 
 	CONNECTING FUNCTIONALITY LATER
 		local Evian = getgenv().EvianHub          -- or: local Evian = loadstring(src)()
@@ -1701,6 +1701,52 @@ local function startMovement(hub, player, runService)
 		end
 		flightOriginal = nil
 	end
+
+	-- Infinite Jump: use Roblox's JumpRequest signal so keyboard and mobile
+	-- jump-button input both work. The first jump remains under Roblox control.
+	local JUMP_REQUEST_INTERVAL = 0.25
+	local lastJumpRequestAt = -math.huge
+	local lastJumpCharacter = nil
+
+	table.insert(connections, UserInputService.JumpRequest:Connect(function()
+		if destroyed or not hub.State.player_infinite_jump or hub.State.floating_fly then
+			return
+		end
+
+		local jumpCharacter = player.Character
+		local jumpHumanoid = jumpCharacter and jumpCharacter:FindFirstChildOfClass("Humanoid")
+		local rootPart = jumpCharacter and jumpCharacter:FindFirstChild("HumanoidRootPart")
+		if not jumpHumanoid or not rootPart or jumpHumanoid.Health <= 0 or jumpHumanoid.Sit
+			or jumpHumanoid.PlatformStand or not jumpHumanoid:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
+			return
+		end
+
+		if jumpCharacter ~= lastJumpCharacter then
+			lastJumpCharacter = jumpCharacter
+			lastJumpRequestAt = -math.huge
+		end
+
+		local now = os.clock()
+		if now - lastJumpRequestAt < JUMP_REQUEST_INTERVAL then
+			return
+		end
+		lastJumpRequestAt = now
+
+		-- Do not replace the normal grounded jump; only add jumps while airborne.
+		if jumpHumanoid.FloorMaterial ~= Enum.Material.Air then
+			return
+		end
+
+		local jumpSpeed = jumpHumanoid.UseJumpPower and jumpHumanoid.JumpPower
+			or math.sqrt(2 * math.max(0, workspace.Gravity) * math.max(0, jumpHumanoid.JumpHeight))
+		if jumpSpeed <= 0 then
+			return
+		end
+
+		local currentVelocity = rootPart.AssemblyLinearVelocity
+		jumpHumanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		rootPart.AssemblyLinearVelocity = Vector3.new(currentVelocity.X, jumpSpeed, currentVelocity.Z)
+	end))
 
 	local function unbindWalkspeed()
 		if walkspeedConnection then
