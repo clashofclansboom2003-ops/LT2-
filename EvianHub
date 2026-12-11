@@ -126,7 +126,7 @@ local Hub = {
 	Profiles = { "Fast Grind", "Default", "Building" }, ActiveProfile = "Fast Grind",
 	FeatureStatus = { { "Wood & Milling", "ok" }, { "Base Builder", "ok" }, { "Vehicles", "ok" }, { "Player", "ok" }, { "Visuals", "ok" }, { "Automation", "ok" } },
 	Settings = {
-		animations = true, animSpeed = 1, uiScale = 0.66, compact = false, dragThreshold = 8, tapCooldown = 0.15,
+		animations = true, animSpeed = 1, uiScale = 0.70, compact = false, dragThreshold = 8, tapCooldown = 0.15,
 		accidentalTap = true, doubleTapGuard = true, confirmImportant = true, snap = true, lockWindow = false,
 		dragWindow = true, blockMultiTouch = true, showHubFloat = true, showFlyFloat = true,
 	},
@@ -1135,7 +1135,7 @@ local function buildSettings()
 	-- Scaling
 	currentSub = "Scaling & Compact"
 	local sc = stackCard(subs[currentSub], "Display & Scaling")
-	addSlider(sc, { id = "settings_ui_scale", label = "UI scale", min = 50, max = 130, default = 66, unit = "%" })
+	addSlider(sc, { id = "settings_ui_scale", label = "UI scale", min = 50, max = 130, default = 70, unit = "%" })
 	addToggle(sc, { id = "settings_compact_mode", label = "Compact mode (icons only)", desc = "Icon navigation and reduced header", default = false })
 	local pos = stackCard(subs[currentSub], "Interface Positioning")
 	addToggle(pos, { id = "settings_snap_edges", label = "Screen-edge snapping", default = true })
@@ -1555,7 +1555,6 @@ local function buildFloats()
 		if tapAllowed("float_hub") then setWindowVisible(not Hub.WindowVisible) end
 	end)
 	lbl(hubF.frame, Icons.logo .. "  EVIAN HUB", O(14, 0), N(1, -34, 1, 0), { Font = F.bold, TextSize = 11, TextColor3 = "@accent" })
-	lbl(hubF.frame, "⋮⋮", N(1, -22, 0, 0), O(14, 29), { TextColor3 = "@dim", TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center })
 	local flyToggle
 	local flyF = makeFloat("fly", 78, 29, function() return 10, 109 end, function() if flyToggle then flyToggle() end end)
 	local flyLabel = lbl(flyF.frame, "", O(14, 0), N(1, -34, 1, 0), { Font = F.bold, TextSize = 11 })
