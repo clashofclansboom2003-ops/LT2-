@@ -3195,8 +3195,9 @@ local GetTree = (function()
             stop()
             return
         end
+        if name == "Pink" then notify("Pink is unobtainable.", "warn"); return end
         local class = classes[name]
-        if not class then notify("This tree type is not supported yet."); return end
+        if not class then notify("This tree type is not supported yet.", "warn"); return end
         if Hub.State.floating_fly == true then notify("Turn Fly off before using Get Tree.", "warn"); return end
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
