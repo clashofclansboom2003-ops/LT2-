@@ -2636,11 +2636,13 @@ local function startVisuals(hub)
 		elseif key == "RemoveFog" then
 			if enabled then startNoFog() else stopNoFog() end
 		elseif key == "Shadows" then
-			if enabled then
-				if not shadowsOverride then shadowsOverride = overrideProperty(Lighting, "GlobalShadows", true) end
+			if not shadowsOverride then
+				shadowsOverride = overrideProperty(Lighting, "GlobalShadows", enabled)
 			else
-				restoreProperty(shadowsOverride)
-				shadowsOverride = nil
+				shadowsOverride.desired = enabled
+				if Lighting.GlobalShadows ~= enabled then
+					Lighting.GlobalShadows = enabled
+				end
 			end
 		elseif key == "Bridge" or key == "RemoveBoulders" or key == "WalkOnWater" or key == "RemoveWater" then
 			refreshWorld()
@@ -2686,6 +2688,7 @@ local function startVisuals(hub)
 	-- Apply the same defaults already displayed by the original controls.
 	apply("AlwaysDay", true)
 	apply("RemoveFog", true)
+	apply("Shadows", false)
 	apply("Bridge", true)
 
 	return function()
