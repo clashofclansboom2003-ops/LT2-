@@ -1695,7 +1695,6 @@ local function startMovement(hub, player, runService)
 	-- Disable Sits: prevent touch-triggered seating without destroying SeatWelds.
 	-- CanTouch is changed locally on Seat/VehicleSeat parts and restored exactly
 	-- when the feature is disabled or the script is cleaned up.
-	local sitBinding
 
 	local function unbindDisableSits()
 		local binding = sitBinding
