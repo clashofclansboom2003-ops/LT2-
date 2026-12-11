@@ -523,10 +523,10 @@ local function addToggle(parent, spec)
 		lbl(row, (spec.icon and (spec.icon .. "  ") or "") .. spec.label, O(14, 14), N(1, -80, 0, 22), { Font = F.bold, TextSize = 13 })
 		lbl(row, spec.desc or "", O(14, 44), N(1, -28, 0, 44), { TextColor3 = "@sub", TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 	elseif spec.desc then
-		lbl(row, spec.label, O(14, 8), N(1, -80, 0, 18), { Font = F.bold, TextSize = 12 })
+		lbl(row, spec.label, O(14, 8), N(1, -80, 0, 18), { Font = F.bold, TextSize = spec.labelSize or 12 })
 		lbl(row, spec.desc, O(14, 27), N(1, -80, 0, 16), { TextColor3 = "@sub", TextSize = 11 })
 	else
-		lbl(row, spec.label, O(14, 0), N(1, -80, 1, 0), { TextSize = 12 })
+		lbl(row, spec.label, O(14, 0), N(1, -80, 1, 0), { TextSize = spec.labelSize or 12 })
 	end
 	local sw = makeSwitch(row, card_ and N(1, -14, 0, 26) or N(1, -14, 0.5, 0))
 	local function set(on, silent)
@@ -898,17 +898,25 @@ end
 
 local function buildVisuals()
 	local pg = newPage("Visuals")
-	local _, lb = card(pg, O(0, 0), O(402, 414), "Lighting & Atmosphere", "RENDERING")
-	vlist(lb, 8)
-	addGroupSegmented(lb, { id = "visuals_day_night", label = "Always day / night", options = { "Default", "Always day", "Always night" }, default = "Always day" })
-	addToggle(lb, { id = "visuals_remove_fog", label = "Remove fog", desc = "Clears atmospheric haze across all biomes", default = true })
-	addToggle(lb, { id = "visuals_shadows", label = "Shadows", desc = "Toggle global terrain and tree shadows", default = false })
-	local _, rb = card(pg, O(414, 0), O(402, 414), "World & Terrain Visibility", "ENVIRONMENT")
-	vlist(rb, 8)
-	addToggle(rb, { id = "visuals_bridge_visibility", label = "Bridge visibility", desc = "Show or hide drawbridge structure", default = true })
-	addToggle(rb, { id = "visuals_remove_boulders", label = "Remove boulders", desc = "Clears volcano and safari rock obstacles", default = false })
-	addGroupSegmented(rb, { id = "visuals_water_mode", label = "Walk / remove water", options = { "Normal", "Walk water", "Remove" }, default = "Normal" })
-	addToggle(rb, { id = "visuals_long_wire", label = "Long wire", default = false })
+	pg.CanvasSize = O(0, 0)
+	pg.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	pad(pg, 8, 8, 8, 8)
+	vlist(pg, 10)
+
+	local lightingCard = stackCard(pg, "Lighting", "CLIENT")
+	addToggle(lightingCard, { id = "visuals_always_day", label = "Always Day", default = false, labelSize = 16 })
+	addToggle(lightingCard, { id = "visuals_always_night", label = "Always Night", default = false, labelSize = 16 })
+	addToggle(lightingCard, { id = "visuals_remove_fog", label = "Remove Fog", default = false, labelSize = 16 })
+	addToggle(lightingCard, { id = "visuals_shadows", label = "Shadows", default = false, labelSize = 16 })
+
+	local worldCard = stackCard(pg, "World Modifications", "CLIENT")
+	addToggle(worldCard, { id = "visuals_bridge", label = "Bridge", default = false, labelSize = 16 })
+	addToggle(worldCard, { id = "visuals_remove_boulders", label = "Remove Boulders", default = false, labelSize = 16 })
+	addToggle(worldCard, { id = "visuals_walk_on_water", label = "Walk on Water", default = false, labelSize = 16 })
+	addToggle(worldCard, { id = "visuals_remove_water", label = "Remove Water", default = false, labelSize = 16 })
+
+	local buildingCard = stackCard(pg, "Building Enhancements", "CLIENT")
+	addToggle(buildingCard, { id = "visuals_long_wire", label = "Long Wire", default = false, labelSize = 16 })
 end
 
 local function buildWood()
@@ -2345,6 +2353,355 @@ end
 
 local stopMovement = startMovement(Hub, LocalPlayer, game:GetService("RunService"))
 screenGui.Destroying:Connect(stopMovement)
+
+
+---------------------------------------------------------------------
+-- VISUALS: local-client lighting, world and wire modifications
+---------------------------------------------------------------------
+local function startVisuals(hub)
+	local Lighting = game:GetService("Lighting")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local active = true
+	local listeners = {}
+	local values = {
+		AlwaysDay = false, AlwaysNight = false, RemoveFog = false, Shadows = false,
+		Bridge = false, RemoveBoulders = false, WalkOnWater = false, RemoveWater = false,
+		LongWire = false,
+	}
+
+	local function notify(message, kind)
+		if active then toast(kind or "info", "Visuals · " .. message) end
+	end
+
+	-- Save the latest value supplied by the game while enforcing our local value.
+	local function overrideProperty(object, property, desired)
+		local entry = {
+			object = object, property = property, original = object[property],
+			desired = desired, active = true, connection = nil,
+		}
+		entry.connection = object:GetPropertyChangedSignal(property):Connect(function()
+			if not entry.active or not object.Parent and object ~= Lighting then return end
+			local ok, current = pcall(function() return object[property] end)
+			if not ok or current == entry.desired then return end
+			entry.original = current
+			pcall(function() object[property] = entry.desired end)
+		end)
+		if object[property] ~= desired then object[property] = desired end
+		return entry
+	end
+
+	local function restoreProperty(entry)
+		if not entry then return end
+		entry.active = false
+		if entry.connection then entry.connection:Disconnect() entry.connection = nil end
+		pcall(function()
+			if entry.object[entry.property] == entry.desired then
+				entry.object[entry.property] = entry.original
+			end
+		end)
+	end
+
+	local clockOverride, shadowsOverride
+	local function updateClock()
+		local desired = values.AlwaysDay and 12 or (values.AlwaysNight and 0 or nil)
+		if desired == nil then
+			restoreProperty(clockOverride)
+			clockOverride = nil
+		elseif not clockOverride then
+			clockOverride = overrideProperty(Lighting, "ClockTime", desired)
+		else
+			clockOverride.desired = desired
+			if Lighting.ClockTime ~= desired then Lighting.ClockTime = desired end
+		end
+	end
+
+	local fogOverrides, fogAdded, fogRemoved = {}, nil, nil
+	local fogSession
+	local function addFog(atmosphere)
+		if not atmosphere:IsA("Atmosphere") or fogOverrides[atmosphere] then return end
+		fogOverrides[atmosphere] = {
+			overrideProperty(atmosphere, "Density", 0),
+			overrideProperty(atmosphere, "Haze", 0),
+		}
+	end
+	local function removeFog(atmosphere)
+		local entries = fogOverrides[atmosphere]
+		if not entries then return end
+		fogOverrides[atmosphere] = nil
+		for _, entry in ipairs(entries) do restoreProperty(entry) end
+	end
+	local function stopNoFog()
+		fogSession = nil
+		if fogAdded then fogAdded:Disconnect() fogAdded = nil end
+		if fogRemoved then fogRemoved:Disconnect() fogRemoved = nil end
+		for atmosphere in pairs(fogOverrides) do removeFog(atmosphere) end
+		for _, entry in ipairs(fogOverrides[Lighting] or {}) do restoreProperty(entry) end
+		fogOverrides[Lighting] = nil
+	end
+	local function startNoFog()
+		if fogSession then return end
+		local session = {}
+		fogSession = session
+		fogOverrides[Lighting] = {
+			overrideProperty(Lighting, "FogStart", 100000),
+			overrideProperty(Lighting, "FogEnd", 1000000),
+		}
+		fogAdded = Lighting.ChildAdded:Connect(function(child)
+			if active and fogSession == session and child.Parent == Lighting then addFog(child) end
+		end)
+		fogRemoved = Lighting.ChildRemoved:Connect(function(child)
+			if fogSession == session and child.Parent ~= Lighting then removeFog(child) end
+		end)
+		for _, child in ipairs(Lighting:GetChildren()) do addFog(child) end
+	end
+
+	local World = {
+		parts = {}, connection = nil, removing = nil, session = nil,
+		bridge = nil, bridgeConnection = nil, wire = {}, wireConnection = nil, wireSession = nil,
+	}
+	local function regionOf(object)
+		local node = object
+		while node and node.Parent ~= workspace do node = node.Parent end
+		return node
+	end
+	local function descendantOfNamed(object, ancestor, name)
+		local node = object
+		while node and node ~= ancestor do
+			if node.Name == name then return true end
+			node = node.Parent
+		end
+		return false
+	end
+	local function isWater(part)
+		if not part:IsA("BasePart") or part.Name ~= "Water" then return false end
+		local region = regionOf(part)
+		if not region then return false end
+		if region.Name == "Water" and region ~= part then return true end
+		return region.Name == "Bridge" and descendantOfNamed(part, region, "WaterModel")
+	end
+	local function isBoulder(part)
+		if not part:IsA("BasePart") then return false end
+		local region = regionOf(part)
+		if not region then return false end
+		if region.Name == "Region_Mountainside" then
+			return descendantOfNamed(part, region, "BoulderRegen")
+				and descendantOfNamed(part, region, "Boulder")
+		end
+		return (region.Name == "Region_Snow" or region.Name == "Region_Volcano")
+			and descendantOfNamed(part, region, "PartSpawner")
+	end
+	local function releaseWorldPart(part)
+		local entries = World.parts[part]
+		if not entries then return end
+		World.parts[part] = nil
+		for _, entry in pairs(entries) do restoreProperty(entry) end
+	end
+	local function setWorldProperty(entries, part, property, desired)
+		local entry = entries[property]
+		if desired == nil then
+			if entry then restoreProperty(entry) entries[property] = nil end
+		elseif not entry then
+			entries[property] = overrideProperty(part, property, desired)
+		else
+			entry.desired = desired
+			if part[property] ~= desired then part[property] = desired end
+		end
+	end
+	local function updateWorldPart(part)
+		local boulder = values.RemoveBoulders and isBoulder(part)
+		local water = isWater(part) and (values.RemoveWater or values.WalkOnWater)
+		if not boulder and not water then releaseWorldPart(part) return end
+		local entries = World.parts[part] or {}
+		World.parts[part] = entries
+		setWorldProperty(entries, part, "LocalTransparencyModifier",
+			(boulder or (water and values.RemoveWater)) and 1 or nil)
+		local collision
+		if boulder then collision = false
+		elseif water then collision = values.WalkOnWater end
+		setWorldProperty(entries, part, "CanCollide", collision)
+		local touch
+		if boulder or (water and values.RemoveWater) then touch = false end
+		setWorldProperty(entries, part, "CanTouch", touch)
+	end
+
+	local function findBridgeBase()
+		local node = workspace
+		for _, name in ipairs({"Bridge", "VerticalLiftBridge", "Lift", "Base"}) do
+			node = node:FindFirstChild(name)
+			if not node then return nil end
+		end
+		return node:IsA("BasePart") and node or nil
+	end
+	local function releaseBridge()
+		if World.bridgeConnection then World.bridgeConnection:Disconnect() World.bridgeConnection = nil end
+		local entry = World.bridge
+		World.bridge = nil
+		if not entry then return end
+		entry.active = false
+		pcall(function()
+			if entry.part.CFrame == entry.target then entry.part.CFrame = entry.original end
+		end)
+	end
+	local function updateBridge()
+		if not values.Bridge then releaseBridge() return end
+		local base = findBridgeBase()
+		if World.bridge and World.bridge.part == base then return end
+		releaseBridge()
+		if not base then return end
+		local root = base.AssemblyRootPart or base
+		if not root.Anchored then return end
+		local entry = {part = base, original = base.CFrame, active = true}
+		entry.target = entry.original + Vector3.new(0, -26, 0)
+		World.bridge = entry
+		World.bridgeConnection = base:GetPropertyChangedSignal("CFrame"):Connect(function()
+			if not entry.active then return end
+			local current = base.CFrame
+			if current ~= entry.target then
+				entry.original = current
+				base.CFrame = entry.target
+			end
+		end)
+		base.CFrame = entry.target
+	end
+	local function stopWorld()
+		World.session = nil
+		if World.connection then World.connection:Disconnect() World.connection = nil end
+		if World.removing then World.removing:Disconnect() World.removing = nil end
+		releaseBridge()
+		for part in pairs(World.parts) do releaseWorldPart(part) end
+	end
+	local function refreshWorld()
+		if not (values.Bridge or values.RemoveBoulders or values.WalkOnWater or values.RemoveWater) then
+			stopWorld()
+			return
+		end
+		if not World.session then
+			local session = {}
+			World.session = session
+			World.connection = workspace.DescendantAdded:Connect(function(object)
+				if World.session ~= session then return end
+				if object:IsA("BasePart") then updateWorldPart(object) end
+				if values.Bridge and not World.bridge then updateBridge() end
+			end)
+			World.removing = workspace.DescendantRemoving:Connect(function(object)
+				task.defer(function()
+					if World.session ~= session or object:IsDescendantOf(workspace) then return end
+					releaseWorldPart(object)
+					if World.bridge and object == World.bridge.part then releaseBridge() end
+				end)
+			end)
+		end
+		updateBridge()
+		for _, object in ipairs(workspace:GetDescendants()) do
+			if object:IsA("BasePart") then updateWorldPart(object) end
+		end
+		for part in pairs(World.parts) do
+			if not part:IsDescendantOf(workspace) then releaseWorldPart(part) end
+		end
+	end
+
+	local function isWireLimit(valueObject)
+		if valueObject.Name ~= "MaxLength"
+			or not (valueObject:IsA("NumberValue") or valueObject:IsA("IntValue")) then return false end
+		local info = valueObject.Parent
+		local item = info and info.Parent
+		if not info or info.Name ~= "OtherInfo" or not item then return false end
+		local kind = item:FindFirstChild("Type")
+		return string.find(string.lower(item.Name), "wire", 1, true) ~= nil
+			or (kind and kind:IsA("StringValue") and kind.Value == "Wire")
+	end
+	local function stopLongWire()
+		World.wireSession = nil
+		if World.wireConnection then World.wireConnection:Disconnect() World.wireConnection = nil end
+		for valueObject, entry in pairs(World.wire) do
+			restoreProperty(entry)
+			World.wire[valueObject] = nil
+		end
+	end
+	local function startLongWire()
+		if World.wireSession then return end
+		local session = {}
+		World.wireSession = session
+		local purchasables = ReplicatedStorage:FindFirstChild("Purchasables")
+		if not purchasables then
+			notify("Purchasables data not found; Long Wire cannot be applied in this server.", "warn")
+			return
+		end
+		local function addLimit(valueObject)
+			if World.wireSession ~= session or World.wire[valueObject] or not isWireLimit(valueObject) then return end
+			World.wire[valueObject] = overrideProperty(valueObject, "Value", math.max(valueObject.Value * 10, 1000))
+		end
+		World.wireConnection = purchasables.DescendantAdded:Connect(addLimit)
+		for _, valueObject in ipairs(purchasables:GetDescendants()) do addLimit(valueObject) end
+		if not next(World.wire) then
+			notify("No matching wire-length setting was found; Long Wire may not work in this server.", "warn")
+		end
+	end
+
+	local function apply(key, enabled)
+		values[key] = enabled
+		if key == "AlwaysDay" or key == "AlwaysNight" then
+			updateClock()
+		elseif key == "RemoveFog" then
+			if enabled then startNoFog() else stopNoFog() end
+		elseif key == "Shadows" then
+			if enabled then
+				if not shadowsOverride then shadowsOverride = overrideProperty(Lighting, "GlobalShadows", true) end
+			else
+				restoreProperty(shadowsOverride)
+				shadowsOverride = nil
+			end
+		elseif key == "Bridge" or key == "RemoveBoulders" or key == "WalkOnWater" or key == "RemoveWater" then
+			refreshWorld()
+			if key == "Bridge" and enabled and not World.bridge then
+				notify("Bridge was not found or is not anchored; it may not move in this server.", "warn")
+			end
+		elseif key == "LongWire" then
+			if enabled then startLongWire() else stopLongWire() end
+		end
+	end
+
+	local function bind(id, key)
+		listeners[#listeners + 1] = hub:On(id, function(enabled)
+			if not active then return end
+			enabled = enabled == true
+			if values[key] == enabled then return end
+			if enabled and key == "AlwaysDay" then
+				hub:SetControl("visuals_always_night", false)
+			elseif enabled and key == "AlwaysNight" then
+				hub:SetControl("visuals_always_day", false)
+			end
+			apply(key, enabled)
+		end)
+	end
+	bind("visuals_always_day", "AlwaysDay")
+	bind("visuals_always_night", "AlwaysNight")
+	bind("visuals_remove_fog", "RemoveFog")
+	bind("visuals_shadows", "Shadows")
+	bind("visuals_bridge", "Bridge")
+	bind("visuals_remove_boulders", "RemoveBoulders")
+	bind("visuals_walk_on_water", "WalkOnWater")
+	bind("visuals_remove_water", "RemoveWater")
+	bind("visuals_long_wire", "LongWire")
+
+	return function()
+		if not active then return end
+		active = false
+		for _, disconnect in ipairs(listeners) do pcall(disconnect) end
+		table.clear(listeners)
+		restoreProperty(clockOverride)
+		clockOverride = nil
+		restoreProperty(shadowsOverride)
+		shadowsOverride = nil
+		stopNoFog()
+		stopWorld()
+		stopLongWire()
+	end
+end
+
+
+local stopVisuals = startVisuals(Hub)
+screenGui.Destroying:Connect(stopVisuals)
 
 ---------------------------------------------------------------------
 -- 11. GUI-LOCAL BEHAVIOUR (wired through the same public callback system)
