@@ -1684,7 +1684,103 @@ local function startMovement(hub, player, runService)
 	local characterConnections, connections = {}, {}
 	local velocity, gyro, flightConnection, flightOriginal
 	local walkspeedConnection
+	local sitBinding
 	local controls, destroyed = nil, false
+
+	local function disconnectAll(list)
+		for _, connection in ipairs(list) do connection:Disconnect() end
+		table.clear(list)
+	end
+
+	-- Disable Sits: block the Seated state and also reverse forced seating.
+	-- State disabling alone is not sufficient when a game calls Seat:Sit().
+	local function unbindDisableSits(restoreState)
+		local binding = sitBinding
+		if not binding then return end
+		sitBinding = nil
+		disconnectAll(binding.connections)
+		local target = binding.humanoid
+		if restoreState and target and target.Parent and binding.originalSeatedEnabled ~= nil then
+			pcall(function()
+				if target:GetStateEnabled(Enum.HumanoidStateType.Seated) ~= binding.originalSeatedEnabled then
+					target:SetStateEnabled(Enum.HumanoidStateType.Seated, binding.originalSeatedEnabled)
+				end
+			end)
+		end
+	end
+
+	local function bindDisableSits(targetHumanoid)
+		if sitBinding and sitBinding.humanoid == targetHumanoid then
+			if hub.State.player_disable_sits then return end
+			unbindDisableSits(true)
+		end
+		unbindDisableSits(true)
+		if destroyed or not hub.State.player_disable_sits or not targetHumanoid
+			or targetHumanoid ~= humanoid or targetHumanoid.Parent ~= character then
+			return
+		end
+
+		local originalEnabled
+		local ok, result = pcall(function()
+			return targetHumanoid:GetStateEnabled(Enum.HumanoidStateType.Seated)
+		end)
+		if ok then originalEnabled = result end
+
+		local binding = {
+			humanoid = targetHumanoid,
+			originalSeatedEnabled = originalEnabled,
+			connections = {},
+			pending = false,
+		}
+		sitBinding = binding
+
+		local function stillCurrent()
+			return not destroyed and sitBinding == binding and hub.State.player_disable_sits
+				and humanoid == targetHumanoid and targetHumanoid.Parent == character
+		end
+
+		local function preventSitting()
+			if not stillCurrent() then return end
+			pcall(function()
+				if targetHumanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+					targetHumanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+				end
+			end)
+			if targetHumanoid.Sit then
+				targetHumanoid.Sit = false
+			end
+			if targetHumanoid.SeatPart or targetHumanoid:GetState() == Enum.HumanoidStateType.Seated then
+				targetHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+
+		local function queuePrevention()
+			if not stillCurrent() or binding.pending then return end
+			binding.pending = true
+			task.defer(function()
+				binding.pending = false
+				if stillCurrent() then
+					local okPrevent, err = pcall(preventSitting)
+					if not okPrevent then warn("[EvianHub] Disable Sits error: " .. tostring(err)) end
+				end
+			end)
+		end
+
+		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("Sit"):Connect(function()
+			if targetHumanoid.Sit then queuePrevention() end
+		end))
+		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("SeatPart"):Connect(function()
+			if targetHumanoid.SeatPart then queuePrevention() end
+		end))
+		table.insert(binding.connections, targetHumanoid.StateChanged:Connect(function(_, newState)
+			if newState == Enum.HumanoidStateType.Seated then queuePrevention() end
+		end))
+		table.insert(binding.connections, targetHumanoid.StateEnabledChanged:Connect(function(state, enabled)
+			if state == Enum.HumanoidStateType.Seated and enabled then queuePrevention() end
+		end))
+
+		preventSitting()
+	end
 
 	local function disconnectAll(list)
 		for _, connection in ipairs(list) do connection:Disconnect() end
@@ -1781,6 +1877,8 @@ local function startMovement(hub, player, runService)
 
 	local function restoreCharacter()
 		stopFlight()
+		-- Release Disable Sits and restore the prior Seated-state setting.
+		unbindDisableSits(true)
 		-- Disconnect enforcement before restoring the character's original values.
 		unbindWalkspeed()
 		if humanoid and original then
@@ -1840,6 +1938,7 @@ local function startMovement(hub, player, runService)
 				original = { WalkSpeed = humanoid.WalkSpeed, JumpPower = humanoid.JumpPower,
 					UseJumpPower = humanoid.UseJumpPower }
 				bindWalkspeed(humanoid)
+				bindDisableSits(humanoid)
 				humanoid.UseJumpPower = true
 				humanoid.JumpPower = hub.State.player_jump_height
 			end
@@ -1872,6 +1971,13 @@ local function startMovement(hub, player, runService)
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_jump_height", function(value)
 		if humanoid then humanoid.UseJumpPower = true humanoid.JumpPower = value end
+	end) })
+	table.insert(connections, { Disconnect = hub:On("player_disable_sits", function(enabled)
+		if enabled then
+			bindDisableSits(humanoid)
+		else
+			unbindDisableSits(true)
+		end
 	end) })
 	table.insert(connections, { Disconnect = hub:On("floating_fly", function(on)
 		if on then startFlight() else stopFlight() end
