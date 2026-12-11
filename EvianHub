@@ -940,7 +940,7 @@ local function buildWood()
 	lbl(ta, "Tree type", O(0, 0), N(1, 0, 0, 16), { Font = F.bold, TextSize = 11 })
 	addDropdown(ta, { id = "wood_tree_type", label = "Tree type", pos = O(0, 20), size = N(1, 0, 0, 38), default = "Phantom", searchable = true,
 		items = { "Oak", "Birch", "Cherry", "Elm", "Walnut", "Koa", "Fir", "Pine", "Palm", "Volcano", "Snowglow", "Gold", "Zombie", "Cavecrawler", "Frost", "Phantom", "Blue Spruce", "Spooky", "Sinister", { label = "Pink", unobtainable = true } } })
-	addSlider(ta, { id = "wood_amount", label = "Amount", compact = true, min = 1, max = 50, default = 1, pos = O(0, 66), size = N(1, 0, 0, 46) })
+	addSlider(ta, { id = "wood_amount", label = "Amount", compact = true, min = 1, max = 100, default = 1, pos = O(0, 66), size = N(1, 0, 0, 46) })
 	addButton(ta, { id = "wood_get_tree", label = "Get tree", icon = Icons.Wood, style = "primary", pos = N(0, 0, 1, -42), size = N(1, 0, 0, 42) })
 	local _, wl = card(pg, O(0, 214), O(332, 200), "World & LoneCave")
 	lbl(wl, "Bridge and camera shortcuts for the LoneCave area.", O(0, 4), N(1, 0, 0, 30), { TextColor3 = "@sub", TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
