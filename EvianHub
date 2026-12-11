@@ -2748,278 +2748,502 @@ screenGui.Destroying:Connect(stopVisuals)
 -- GET TREE: adapted to Evian Hub's current runtime and lifecycle
 ---------------------------------------------------------------------
 local GetTree = (function()
-	local classes = {
-		Oak = "Generic", Birch = "Birch", Cherry = "Cherry", Elm = "Oak",
-		Walnut = "Walnut", Koa = "Koa", Fir = "Fir", Pine = "Pine",
-		Palm = "Palm", Volcano = "Volcano", Snowglow = "SnowGlow",
-		Gold = "GoldSwampy", Zombie = "GreenSwampy", Cavecrawler = "CaveCrawler",
-		Frost = "Frost", Phantom = "Phantom", ["Blue Spruce"] = "BlueSpruce",
-		Spooky = "Spooky", Sinister = "SpookyNeon",
-	}
-	local activeJob
-	local destroyed = false
+    local classes = {
+        Oak = "Generic", Birch = "Birch", Cherry = "Cherry", Elm = "Oak",
+        Walnut = "Walnut", Koa = "Koa", Fir = "Fir", Pine = "Pine",
+        Palm = "Palm", Volcano = "Volcano", Snowglow = "SnowGlow",
+        Gold = "GoldSwampy", Zombie = "GreenSwampy", Cavecrawler = "CaveCrawler",
+        Frost = "Frost", Phantom = "Phantom", ["Blue Spruce"] = "BlueSpruce",
+        Spooky = "Spooky", Sinister = "SpookyNeon",
+    }
+    -- Approximate locations from older LT2 code, used only if no target is loaded.
+    local treeAreas = {
+        Pine = Vector3.new(897.5, 60, 1196.5),
+        GreenSwampy = Vector3.new(-1209, 132, -801),
+        GoldSwampy = Vector3.new(-1209, 132, -801),
+        SnowGlow = Vector3.new(-1112, 6, -893),
+    }
+    local current = nil
 
-	local function message(text, kind)
-		toast(kind or "info", "Get Tree · " .. text)
-	end
+    local destroyed = false
 
-	local function isAlive(job)
-		return not destroyed and activeJob == job and not job.cancelled
-			and LocalPlayer.Character == job.character and job.humanoid.Parent == job.character
-			and job.root.Parent == job.character and job.humanoid.Health > 0
-			and Hub.State.floating_fly ~= true
-	end
+    local function notify(text, kind)
+        pcall(function()
+            toast(kind or "info", "Get Tree · " .. tostring(text))
+        end)
+    end
 
-	local function findTrunk(model)
-		for _, part in ipairs(model:GetChildren()) do
-			if part:IsA("BasePart") and part.Name == "WoodSection" then
-				local id = part:FindFirstChild("ID")
-					if id and id:IsA("ValueBase") and id.Value == 1 and part.Size.Y > 0.5 then return part end
-			end
-		end
-	end
+    local function stop()
+        if not current or current.cancelled then return end
+        current.cancelled = true
+        notify("Stopping...")
+    end
 
-	local function findTree(class, origin, attempted)
-		local chosen, trunk, bestVolume, bestDistance
-		for _, region in ipairs(workspace:GetChildren()) do
-			if region.Name == "TreeRegion" then
-				for _, model in ipairs(region:GetChildren()) do
-					if model:IsA("Model") and not attempted[model] then
-						local treeClass = model:FindFirstChild("TreeClass")
-						local owner = model:FindFirstChild("Owner")
-						local cut = model:FindFirstChild("CutEvent")
-						local base = findTrunk(model)
-						if treeClass and treeClass:IsA("StringValue") and treeClass.Value == class
-							and owner and owner:IsA("ObjectValue")
-							and (owner.Value == nil or owner.Value == LocalPlayer) and cut and base then
-							local volume = 0
-							for _, part in ipairs(model:GetDescendants()) do
-								if part:IsA("BasePart") and part.Name == "WoodSection" then
-									volume += part.Size.X * part.Size.Y * part.Size.Z
-								end
-							end
-							local distance = (base.Position - origin).Magnitude
-							if not bestVolume or volume > bestVolume or (volume == bestVolume and distance < bestDistance) then
-								chosen, trunk, bestVolume, bestDistance = model, base, volume, distance
-							end
-						end
-					end
-				end
-			end
-		end
-		return chosen, trunk
-	end
+    local function alive(job)
+        return not destroyed and not job.cancelled and Hub.State.floating_fly ~= true and LocalPlayer.Character == job.character
+            and job.root.Parent == job.character and job.humanoid.Parent == job.character
+            and job.humanoid.Health > 0
+    end
 
-	local function getAxe(job, class, axeClasses)
-		local bestTool, bestStats
-		local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-		for _, container in ipairs({job.character, backpack}) do
-			if container then
-				for _, tool in ipairs(container:GetChildren()) do
-					if tool:IsA("Tool") then
-						-- Backpack contains the player's hotbar tools; Character contains the currently equipped tool.
-						local toolName = tool:FindFirstChild("ToolName")
-						local validName = toolName and toolName:IsA("StringValue") and toolName.Value ~= ""
-						local module = validName and axeClasses:FindFirstChild("AxeClass_" .. toolName.Value)
-						if module and module:IsA("ModuleScript") then
-							local ok, definition = pcall(function() return require(module).new() end)
-							if ok and type(definition) == "table" then
-								local special = type(definition.SpecialTrees) == "table" and definition.SpecialTrees[class]
-								local damage = type(special) == "table" and special.Damage or definition.Damage
-								local cooldown = type(special) == "table" and special.SwingCooldown or definition.SwingCooldown
-								if type(damage) == "number" and damage > 0 and damage == damage
-									and type(cooldown) == "number" and cooldown > 0 and cooldown == cooldown then
-									local safeCooldown = math.max(cooldown, 0.1)
-									-- Prefer the highest tree-specific damage; use faster swing speed to break ties.
-									if not bestStats or damage > bestStats.damage
-										or (damage == bestStats.damage and safeCooldown < bestStats.cooldown) then
-										bestTool, bestStats = tool, {damage = damage, cooldown = safeCooldown}
-									end
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-		return bestTool, bestStats
-	end
+    local function findTrunk(model)
+        for _, part in ipairs(model:GetChildren()) do
+            if part:IsA("BasePart") and part.Name == "WoodSection" then
+                local id = part:FindFirstChild("ID")
+                if id and id:IsA("ValueBase") and id.Value == 1 and part.Size.Y > 0.5 then
+                    return part
+                end
+            end
+        end
+    end
 
-	local function findApproach(job, tree, trunk)
-		local base = trunk.CFrame:PointToWorldSpace(Vector3.new(0, -trunk.Size.Y / 2 + 0.3, 0))
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.FilterDescendantsInstances = {job.character, tree}
-		params.RespectCanCollide = true
-		params.IgnoreWater = true
-		local overlap = OverlapParams.new()
-		overlap.FilterType = Enum.RaycastFilterType.Exclude
-		overlap.FilterDescendantsInstances = {job.character}
-		overlap.RespectCanCollide = true
-		local height = math.max(3, job.humanoid.HipHeight + job.root.Size.Y / 2 + 0.25)
-		local radius = math.max(4, math.max(trunk.Size.X, trunk.Size.Z) / 2 + 2)
-		for ring = 0, 2 do
-			local distance = radius + ring * 2
-			for step = 0, 15 do
-				local angle = step * math.pi / 8
-				local center = base + Vector3.new(math.cos(angle) * distance, 0, math.sin(angle) * distance)
-				local floor = workspace:Raycast(center + Vector3.new(0, 5, 0), Vector3.new(0, -15, 0), params)
-				if floor and floor.Normal.Y >= 0.55 and math.abs(floor.Position.Y - base.Y) <= 5 then
-					local standing = floor.Position + Vector3.new(0, height, 0)
-					if #workspace:GetPartBoundsInBox(CFrame.new(standing), Vector3.new(3, 4, 3), overlap) == 0 then
-						local obstacle = workspace:Raycast(standing, (base + Vector3.new(0, 0.5, 0)) - standing, params)
-						if not obstacle or obstacle.Instance == trunk or obstacle.Instance:IsDescendantOf(tree) then return standing end
-					end
-				end
-			end
-		end
-	end
+    -- Sum the sizes of the trunk and branches as an estimate of wood volume.
+    -- Scan only trees that are currently loaded and eligible to be cut.
+    local function treeWoodVolume(model)
+        local volume = 0
+        for _, part in ipairs(model:GetDescendants()) do
+            if part:IsA("BasePart") and part.Name == "WoodSection" then
+                local size = part.Size
+                volume += size.X * size.Y * size.Z
+            end
+        end
+        return volume
+    end
 
-	local function run(job, class, amount)
-		local storage = game:GetService("ReplicatedStorage")
-		local interaction = storage:WaitForChild("Interaction", 8)
-		local proxy = interaction and interaction:FindFirstChild("RemoteProxy")
-		local drag = interaction and interaction:FindFirstChild("ClientIsDragging")
-		local requestOwner = interaction and interaction:FindFirstChild("ClientRequestOwnership")
-		local axeClasses = storage:FindFirstChild("AxeClasses")
-		local logs = workspace:FindFirstChild("LogModels")
-		if not proxy or not proxy:IsA("RemoteEvent") or not drag or not drag:IsA("RemoteEvent")
-			or not axeClasses or not logs then
-			return "Required LT2 interaction resources aren't available."
-		end
-		local axe, stats = getAxe(job, class, axeClasses)
-		if not axe then return "You need an axe with valid stats for this tree." end
-		job.previousTool = job.character:FindFirstChildOfClass("Tool")
-		job.humanoid:EquipTool(axe)
-		job.equippedTool = axe
-		if axe.Parent ~= job.character then return "Couldn't equip your axe." end
+    local function findTree(class, origin, attempted)
+        local chosen, trunk, largest, distance = nil, nil, -1, math.huge
+        local counts = {matching = 0, owned = 0, ownerMissing = 0, noCut = 0, noTrunk = 0}
+        for _, region in ipairs(workspace:GetChildren()) do
+            if region.Name == "TreeRegion" then
+                for _, model in ipairs(region:GetChildren()) do
+                    if model:IsA("Model") and not attempted[model] then
+                        local treeClass = model:FindFirstChild("TreeClass")
+                        if treeClass and treeClass:IsA("StringValue") and treeClass.Value == class then
+                            counts.matching += 1
+                            local owner = model:FindFirstChild("Owner")
+                            local cut = model:FindFirstChild("CutEvent")
+                            local part = findTrunk(model)
+                            if not owner or not owner:IsA("ObjectValue") then
+                                counts.ownerMissing += 1
+                            elseif owner.Value ~= nil then
+                                counts.owned += 1
+                            elseif not cut then
+                                counts.noCut += 1
+                            elseif not part then
+                                counts.noTrunk += 1
+                            else
+                                local volume = treeWoodVolume(model)
+                                local d = (part.Position - origin).Magnitude
+                                if volume > largest or (volume == largest and d < distance) then
+                                    chosen, trunk, largest, distance = model, part, volume, d
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return chosen, trunk, counts
+    end
 
-		local completed, attempted = 0, {}
-		for index = 1, amount do
-			if not isAlive(job) then return "Stopped after " .. completed .. " tree(s)." end
-			message("Finding " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
-			local tree, trunk = findTree(class, job.origin.Position, attempted)
-			if not tree then return "No eligible " .. job.name .. " trees are currently loaded nearby." end
-			local approach = findApproach(job, tree, trunk)
-			if not approach then attempted[tree] = true; return "Couldn't find safe standing space beside that tree." end
-			local existing = {}
-			for _, model in ipairs(logs:GetChildren()) do existing[model] = true end
-			job.root.CFrame = CFrame.new(approach)
-			task.wait(0.25)
-			if not isAlive(job) then return "Stopped after " .. completed .. " tree(s)." end
+    -- Search around the base for walkable ground, room for the character and
+    -- an unobstructed path to the trunk. Terrain and replicated parts may still
+    -- change after this check, so recheck before correcting the position.
+    local function findApproach(job, tree, trunk)
+        local base = trunk.CFrame:PointToWorldSpace(Vector3.new(0, -trunk.Size.Y / 2 + 0.3, 0))
+        local groundParams = RaycastParams.new()
+        groundParams.FilterType = Enum.RaycastFilterType.Exclude
+        groundParams.FilterDescendantsInstances = job.snowSupport and {job.character, tree, job.snowSupport} or {job.character, tree}
+        groundParams.RespectCanCollide = true
+        groundParams.IgnoreWater = true
+        local pathParams = RaycastParams.new()
+        pathParams.FilterType = Enum.RaycastFilterType.Exclude
+        pathParams.FilterDescendantsInstances = job.snowSupport and {job.character, job.snowSupport} or {job.character}
+        pathParams.RespectCanCollide = true
+        pathParams.IgnoreWater = true
+        local overlapParams = OverlapParams.new()
+        overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+        overlapParams.FilterDescendantsInstances = job.snowSupport and {job.character, job.snowSupport} or {job.character}
+        overlapParams.RespectCanCollide = true
+        local height = math.max(3, job.humanoid.HipHeight + job.root.Size.Y / 2 + 0.25)
+        local radius = math.max(4, math.max(trunk.Size.X, trunk.Size.Z) / 2 + 2)
+        for ring = 0, 2 do
+            local r = radius + ring * 2
+            if r > 16 then break end
+            for step = 0, 15 do
+                local angle = step * math.pi / 8
+                local center = base + Vector3.new(math.cos(angle) * r, 0, math.sin(angle) * r)
+                local floor = workspace:Raycast(center + Vector3.new(0, 5, 0), Vector3.new(0, -15, 0), groundParams)
+                if floor and floor.Normal.Y >= 0.55 and math.abs(floor.Position.Y - base.Y) <= 5 then
+                    local standing = floor.Position + Vector3.new(0, height, 0)
+                    local clearance = workspace:GetPartBoundsInBox(CFrame.new(standing), Vector3.new(3, 4, 3), overlapParams)
+                    if #clearance == 0 then
+                        local aim = base + Vector3.new(0, 0.5, 0)
+                        local obstacle = workspace:Raycast(standing, aim - standing, pathParams)
+                        if not obstacle or obstacle.Instance == trunk or obstacle.Instance:IsDescendantOf(tree) then
+                            return standing
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
 
-			local cutData = {tool = axe, height = 0.3, sectionId = 1, faceVector = Vector3.new(1, 0, 0),
-				hitPoints = stats.damage, cooldown = stats.cooldown, cuttingClass = "Axe"}
-			local cutDeadline = os.clock() + math.clamp(stats.cooldown * 120, 30, 120)
-			local felled, section
-			message("Chopping " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
-			while isAlive(job) and os.clock() < cutDeadline do
-				for _, model in ipairs(logs:GetChildren()) do
-					if model:IsA("Model") and not existing[model] then
-						local treeClass = model:FindFirstChild("TreeClass")
-						local owner = model:FindFirstChild("Owner")
-						local part = model:FindFirstChild("WoodSection")
-						if treeClass and treeClass.Value == class and owner and owner.Value == LocalPlayer
-							and part and part:IsA("BasePart") and part.Size.Y > 0.5
-							and (part.Position - trunk.Position).Magnitude <= 60 then
-							felled, section = model, part
-							break
-						end
-					end
-				end
-				if felled then break end
-				local owner = tree:FindFirstChild("Owner")
-				local cutEvent = tree:FindFirstChild("CutEvent")
-				if not tree.Parent or not trunk.Parent or not owner or owner.Value ~= nil then
-					return "Tree became unavailable before it could be cut."
-				end
-				if not cutEvent then return "Tree's cut event is missing." end
-				proxy:FireServer(cutEvent, cutData)
-				task.wait(stats.cooldown)
-			end
-			if not isAlive(job) then return "Stopped after " .. completed .. " tree(s)." end
-			if not felled then return "Chopping timed out. Check that your axe can cut this tree." end
+    local function axeStats(tool, class, axeClasses)
+        local name = tool:FindFirstChild("ToolName")
+        if not name or not name:IsA("StringValue") then return end
+        local module = axeClasses:FindFirstChild("AxeClass_" .. name.Value)
+        if not module or not module:IsA("ModuleScript") then return end
+        local ok, stats = pcall(function()
+            local definition = require(module)
+            return definition.new()
+        end)
+        if not ok or type(stats) ~= "table" then return end
+        local special = type(stats.SpecialTrees) == "table" and stats.SpecialTrees[class]
+        local damage = type(special) == "table" and special.Damage or stats.Damage
+        local cooldown = type(special) == "table" and special.SwingCooldown or stats.SwingCooldown
+        if type(damage) ~= "number" or damage <= 0 or type(cooldown) ~= "number" or cooldown <= 0 then return end
+        return {damage = damage, cooldown = math.max(cooldown, 0.1)}
+    end
 
-			message("Bringing " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
-			local angle = index * 2.4
-			local radius = 8 * math.sqrt(index)
-			local destination = job.origin.Position + Vector3.new(math.cos(angle) * radius, 3, math.sin(angle) * radius)
-			for _ = 1, 20 do
-				if not isAlive(job) then return "Stopped after " .. completed .. " tree(s)." end
-				local owner = felled:FindFirstChild("Owner")
-				if not felled.Parent or not section.Parent or not owner or owner.Value ~= LocalPlayer then
-					return "Lost ownership of the cut tree; stopped."
-				end
-				if requestOwner and requestOwner:IsA("RemoteEvent") then requestOwner:FireServer(section) end
-				drag:FireServer(felled)
-				felled:PivotTo(felled:GetPivot() + (destination - section.Position))
-				job.root.CFrame = job.origin
-				task.wait(0.05)
-			end
-			completed += 1
-		end
-		return "Finished requesting " .. completed .. " tree(s). Check that they arrived."
-	end
+    local function findAxe(job, class, axeClasses)
+        local bestTool, bestStats
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        for _, container in ipairs({job.character, backpack}) do
+            for _, item in ipairs(container:GetChildren()) do
+                if item:IsA("Tool") then
+                    local stats = axeStats(item, class, axeClasses)
+                    if stats and (not bestStats or stats.damage > bestStats.damage) then
+                        bestTool, bestStats = item, stats
+                    end
+                end
+            end
+        end
+        return bestTool, bestStats
+    end
 
-	local function cleanup(job)
-		if job.cleaned then return end
-		job.cleaned = true
-		if LocalPlayer.Character == job.character and job.root.Parent == job.character then
-			pcall(function() job.root.CFrame = job.origin end)
-			if job.equippedTool and job.equippedTool.Parent == job.character then
-				pcall(function()
-					if job.previousTool and job.previousTool.Parent then job.humanoid:EquipTool(job.previousTool)
-					else job.humanoid:UnequipTools() end
-				end)
-			end
-		end
-	end
+    local function snapshotLogs(logs)
+        local existing = {}
+        for _, model in ipairs(logs:GetChildren()) do existing[model] = true end
+        return existing
+    end
 
-	local function stop()
-		if activeJob then
-			activeJob.cancelled = true
-			message("Stopping...", "warn")
-		end
-	end
+    local function findNewOwnedTree(logs, existing, class, cutPosition)
+        for _, model in ipairs(logs:GetChildren()) do
+            if model:IsA("Model") and not existing[model] then
+                local treeClass = model:FindFirstChild("TreeClass")
+                local owner = model:FindFirstChild("Owner")
+                local section = model:FindFirstChild("WoodSection")
+                if treeClass and treeClass:IsA("StringValue") and treeClass.Value == class
+                    and owner and owner:IsA("ObjectValue") and owner.Value == LocalPlayer
+                    and section and section:IsA("BasePart") and section.Size.Y > 0.5
+                    and (section.Position - cutPosition).Magnitude <= 60 then
+                    return model, section
+                end
+            end
+        end
+    end
 
-	local function start(name, amount)
-		if activeJob then stop(); return end
-		if name == "Pink" then message("Pink is unobtainable.", "warn"); return end
-		local class = classes[name]
-		if not class then message("That tree type isn't supported.", "warn"); return end
-		if Hub.State.floating_fly == true then message("Turn Fly off before using Get Tree.", "warn"); return end
-		local character = LocalPlayer.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		local root = character and character:FindFirstChild("HumanoidRootPart")
-		if not humanoid or not root or humanoid.Health <= 0 then message("Your character isn't ready.", "warn"); return end
-		local job = {character = character, humanoid = humanoid, root = root, origin = root.CFrame,
-			name = name, cancelled = false}
-		activeJob = job
-		local quantity = math.clamp(math.floor(tonumber(amount) or 1), 1, 100)
-		task.spawn(function()
-			local ok, result = pcall(run, job, class, quantity)
-			cleanup(job)
-			if activeJob == job then activeJob = nil end
-			if not destroyed then
-				if ok then message(result, result:find("^Finished") and "ok" or "info")
-				else warn("[EvianHub] Get Tree error: " .. tostring(result)); message("Stopped due to an error. Check console.", "error") end
-			end
-		end)
-	end
+    local function describeNewLogs(logs, existing, class)
+        local total, sameClass, owned = 0, 0, 0
+        for _, model in ipairs(logs:GetChildren()) do
+            if model:IsA("Model") and not existing[model] then
+                total += 1
+                local treeClass = model:FindFirstChild("TreeClass")
+                local owner = model:FindFirstChild("Owner")
+                if treeClass and treeClass:IsA("StringValue") and treeClass.Value == class then
+                    sameClass += 1
+                    if owner and owner:IsA("ObjectValue") and owner.Value == LocalPlayer then owned += 1 end
+                end
+            end
+        end
+        return "new=" .. total .. ", matching=" .. sameClass .. ", owned=" .. owned
+    end
 
-	return {
-		start = start,
-		stop = stop,
-		cleanup = function()
-			destroyed = true
-			if activeJob then
-				activeJob.cancelled = true
-				cleanup(activeJob)
-				activeJob = nil
-			end
-		end,
-	}
+    -- Snowglow grows in the flooded river tunnel. The temporary local support
+    -- prevents a missing or streamed-out floor from letting the player fall.
+    local function clearSnowGuard(job)
+        if job.snowHealthConn then job.snowHealthConn:Disconnect(); job.snowHealthConn = nil end
+        if job.snowSupport then job.snowSupport:Destroy(); job.snowSupport = nil end
+    end
+
+    local function positionSnowSupport(job, position)
+        local height = math.max(3, job.humanoid.HipHeight + job.root.Size.Y / 2 + 0.25)
+        job.snowSupport.CFrame = CFrame.new(position - Vector3.new(0, height + 0.45, 0))
+    end
+
+    local function startSnowGuard(job, position)
+        clearSnowGuard(job)
+        local platform = Instance.new("Part")
+        platform.Name = "EvianSnowglowSupport"
+        platform.Size = Vector3.new(8, 1, 8)
+        platform.Anchored = true
+        platform.CanCollide = true
+        platform.CanTouch = false
+        platform.Transparency = 1
+        platform.CastShadow = false
+        job.snowSupport = platform
+        positionSnowSupport(job, position)
+        platform.Parent = workspace
+        local lastHealth = job.humanoid.Health
+        job.snowHealthConn = job.humanoid.HealthChanged:Connect(function(health)
+            if job.cleaned or job.cancelled then return end
+            if health < lastHealth then
+                job.snowHazard = true
+                job.cancelled = true
+                if LocalPlayer.Character == job.character and job.root.Parent == job.character then
+                    pcall(function() job.root.CFrame = job.origin end)
+                end
+            end
+            lastHealth = health
+        end)
+    end
+
+    local function run(job, class, amount)
+        local storage = game:GetService("ReplicatedStorage")
+        local interaction, proxy, drag, requestOwner, axeClasses, logs
+        -- Replication can finish after the GUI loads. Allow a short, cancellable wait.
+        local deadline = os.clock() + 3
+        repeat
+            if not alive(job) then return "Stopped." end
+            interaction = storage:FindFirstChild("Interaction")
+            proxy = interaction and interaction:FindFirstChild("RemoteProxy")
+            drag = interaction and interaction:FindFirstChild("ClientIsDragging")
+            requestOwner = interaction and interaction:FindFirstChild("ClientRequestOwnership")
+            axeClasses = storage:FindFirstChild("AxeClasses")
+            logs = workspace:FindFirstChild("LogModels")
+            if proxy and proxy:IsA("RemoteEvent") and drag and drag:IsA("RemoteEvent")
+                and axeClasses and logs then break end
+            if os.clock() >= deadline then break end
+            task.wait(0.2)
+        until false
+        local problems = {}
+        local function check(label, object, expectedClass)
+            if not object then
+                table.insert(problems, label .. " missing")
+            elseif expectedClass and not object:IsA(expectedClass) then
+                table.insert(problems, label .. " is " .. object.ClassName)
+            end
+        end
+        if not interaction then
+            check("Interaction", nil)
+        else
+            check("RemoteProxy", proxy, "RemoteEvent")
+            check("ClientIsDragging", drag, "RemoteEvent")
+        end
+        check("AxeClasses", axeClasses)
+        check("LogModels", logs)
+        if #problems > 0 then
+            local details = table.concat(problems, "; ")
+            warn("Evian Get Tree controls: " .. details)
+            return "Controls: " .. details
+        end
+        -- Some LT2 clients use ClientIsDragging without ClientRequestOwnership.
+        if requestOwner and not requestOwner:IsA("RemoteEvent") then requestOwner = nil end
+        local axe, stats = findAxe(job, class, axeClasses)
+        if not axe then return "An axe with usable stats is needed." end
+        job.previousTool = job.character:FindFirstChildOfClass("Tool")
+        job.equippedTool = axe
+        job.humanoid:EquipTool(axe)
+        job.changedTool = true
+        if axe.Parent ~= job.character then return "Could not equip the selected axe." end
+        local attempted, completed, triedStreaming = {}, 0, false
+        for index = 1, amount do
+            if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+            notify("Finding " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
+            local tree, trunk, counts = findTree(class, job.origin.Position, attempted)
+            local area = treeAreas[class]
+            if not tree and not triedStreaming and workspace.StreamingEnabled and area then
+                triedStreaming = true
+                notify("Loading the selected tree area...")
+                -- The request may not load every part; avoid moving the character until a tree is found.
+                pcall(function() LocalPlayer:RequestStreamAroundAsync(area, 5) end)
+                if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+                tree, trunk, counts = findTree(class, job.origin.Position, attempted)
+            end
+            local approach, blocked = nil, 0
+            while tree and alive(job) do
+                if class == "SnowGlow" and workspace.StreamingEnabled then
+                    pcall(function() LocalPlayer:RequestStreamAroundAsync(trunk.Position, 5) end)
+                    if not alive(job) then break end
+                    if not tree.Parent or trunk.Parent ~= tree then
+                        return "Snowglow unloaded before cutting; try moving closer."
+                    end
+                end
+                approach = findApproach(job, tree, trunk)
+                if approach and class == "SnowGlow" and approach.Y <= workspace.FallenPartsDestroyHeight + 10 then
+                    approach = nil
+                end
+                if approach then break end
+                attempted[tree] = true
+                blocked += 1
+                if blocked % 3 == 0 then task.wait() end
+                if not alive(job) then break end
+                tree, trunk, counts = findTree(class, job.origin.Position, attempted)
+            end
+            if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+            if not tree then
+                if blocked > 0 then
+                    return "No clear spot near " .. blocked .. " " .. class .. " tree(s); stopped."
+                elseif counts.matching == 0 then
+                    return "Requested " .. completed .. "; no " .. class .. " trees loaded. Try closer to that area."
+                end
+                local details = "owned=" .. counts.owned .. ", owner missing=" .. counts.ownerMissing
+                    .. ", no cut=" .. counts.noCut .. ", no trunk=" .. counts.noTrunk
+                warn("Evian Get Tree " .. class .. ": " .. details)
+                return "No eligible " .. class .. " trees (" .. details .. ")."
+            end
+            attempted[tree] = true
+            local cutPosition = trunk.Position
+            local existing = snapshotLogs(logs)
+            if class == "SnowGlow" then startSnowGuard(job, approach) end
+            job.root.CFrame = CFrame.new(approach)
+            task.wait(0.3)
+            if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+            local deadline, nextHit = os.clock() + math.clamp(stats.cooldown * 120, 30, 120), 0
+            local felled, section, hits = nil, nil, 0
+            notify("Chopping " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
+            local cutData = {
+                tool = axe, height = 0.3, sectionId = 1,
+                faceVector = Vector3.new(1, 0, 0), hitPoints = stats.damage,
+                cooldown = stats.cooldown, cuttingClass = "Axe",
+            }
+            while alive(job) and os.clock() < deadline do
+                if class == "SnowGlow" and job.root.Position.Y < approach.Y - 5 then
+                    job.root.CFrame = job.origin
+                    return "Snowglow stopped because you started falling; returned to start."
+                end
+                felled, section = findNewOwnedTree(logs, existing, class, cutPosition)
+                if felled then break end
+                if axe.Parent ~= job.character then return "Axe was unequipped; stopped." end
+                local owner = tree:FindFirstChild("Owner")
+                if tree.Parent and owner and owner:IsA("ObjectValue")
+                    and owner.Value ~= nil and owner.Value ~= LocalPlayer then
+                    return "The tree belongs to another player; stopped."
+                end
+                if tree.Parent and trunk.Parent == tree and owner and owner:IsA("ObjectValue")
+                    and (owner.Value == nil or owner.Value == LocalPlayer)
+                    and tree:FindFirstChild("CutEvent") and os.clock() >= nextHit then
+                    if (job.root.Position - approach).Magnitude > 2.5 then
+                        approach = findApproach(job, tree, trunk)
+                        if not approach or (class == "SnowGlow" and approach.Y <= workspace.FallenPartsDestroyHeight + 10) then
+                            return "The area near the tree is blocked; stopped."
+                        end
+                        if job.snowSupport then positionSnowSupport(job, approach) end
+                        job.root.CFrame = CFrame.new(approach)
+                    end
+                    proxy:FireServer(tree.CutEvent, cutData)
+                    hits += 1
+                    nextHit = os.clock() + stats.cooldown
+                end
+                task.wait(math.min(stats.cooldown, 0.2))
+            end
+            if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+            if not felled then
+                local details = describeNewLogs(logs, existing, class)
+                local axeName = axe:FindFirstChild("ToolName")
+                warn("Evian Get Tree " .. class .. ": hits=" .. hits .. ", axe="
+                    .. tostring(axeName and axeName.Value or "unknown") .. ", damage=" .. stats.damage
+                    .. ", cooldown=" .. stats.cooldown .. ", " .. details)
+                return "Cut timed out (" .. hits .. " hits); check console for details."
+            end
+            notify("Bringing " .. job.name .. " (" .. index .. "/" .. amount .. ")...")
+            local angle, radius = index * 2.4, 8 * math.sqrt(index)
+            local destination = job.origin.Position + Vector3.new(math.cos(angle) * radius, 3, math.sin(angle) * radius)
+            for _ = 1, 20 do
+                if not alive(job) then return "Stopped. Requested " .. completed .. " tree(s)." end
+                local owner = felled:FindFirstChild("Owner")
+                if not felled.Parent or not section.Parent or not owner or owner.Value ~= LocalPlayer then
+                    return "Lost access to the cut tree; stopped."
+                end
+                if requestOwner then requestOwner:FireServer(section) end
+                drag:FireServer(felled)
+                felled:PivotTo(felled:GetPivot() + (destination - section.Position))
+                job.root.CFrame = job.origin
+                if job.snowSupport then clearSnowGuard(job) end
+                task.wait(0.05)
+            end
+            completed += 1
+            if amount > 1 and completed < amount then
+                notify("Requested " .. completed .. " of " .. amount .. " trees.")
+            end
+        end
+        return "Requested " .. completed .. " tree(s). Check that they arrived."
+    end
+
+    local function cleanup(job)
+        if job.cleaned then return end
+        job.cleaned = true
+        clearSnowGuard(job)
+        if LocalPlayer.Character == job.character and job.root.Parent == job.character then
+            pcall(function() job.root.CFrame = job.origin end)
+            if job.changedTool and job.equippedTool.Parent == job.character
+                and job.humanoid.Parent == job.character then
+                pcall(function()
+                    if job.previousTool and job.previousTool.Parent then
+                        job.humanoid:EquipTool(job.previousTool)
+                    else
+                        job.humanoid:UnequipTools()
+                    end
+                end)
+            end
+        end
+    end
+
+    local function start(name, amount)
+        if current then
+            stop()
+            return
+        end
+        local class = classes[name]
+        if not class then notify("This tree type is not supported yet."); return end
+        if Hub.State.floating_fly == true then notify("Turn Fly off before using Get Tree.", "warn"); return end
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not humanoid or not root or humanoid.Health <= 0 then
+            notify("Your character is not ready."); return
+        end
+        local job = {character = character, humanoid = humanoid, root = root,
+            origin = root.CFrame, cancelled = false, name = name}
+        current = job
+        local quantity = math.clamp(math.floor(amount), 1, 100)
+        notify("Finding " .. name .. " (1/" .. quantity .. ")...")
+        task.spawn(function()
+            local ok, result = pcall(run, job, class, quantity)
+            cleanup(job)
+            if current == job then current = nil end
+            if not job.destroyed then
+                if not ok then
+                    warn("Evian Get Tree:", result)
+                    result = "Get Tree stopped. Check the console for details."
+                elseif job.snowHazard then
+                    result = "Snowglow stopped because your health dropped; returned to start."
+                end
+                notify(result, result:find("^Requested") and "ok" or "info")
+            elseif not ok then
+                warn("Evian Get Tree:", result)
+            end
+        end)
+    end
+
+    return {
+        start = start,
+        stop = stop,
+        findApproach = findApproach,
+        isActive = function() return current ~= nil end,
+        cleanup = function()
+            destroyed = true
+            if current then
+                current.cancelled = true
+                current.destroyed = true
+                cleanup(current)
+                current = nil
+            end
+        end,
+    }
 end)()
+
 
 Hub:On("wood_get_tree", function()
 	GetTree.start(Hub.State.wood_tree_type or "Oak", Hub.State.wood_amount or 1)
