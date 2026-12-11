@@ -1692,86 +1692,60 @@ local function startMovement(hub, player, runService)
 		table.clear(list)
 	end
 
-	-- Disable Sits: release the actual SeatWeld instead of disabling the
-	-- Seated Humanoid state. Disabling that state can leave a character welded
-	-- to a seat without the normal seated/getting-up behaviour.
+	-- Disable Sits: prevent touch-triggered seating without destroying SeatWelds.
+	-- CanTouch is changed locally on Seat/VehicleSeat parts and restored exactly
+	-- when the feature is disabled or the script is cleaned up.
+	local sitBinding
+
 	local function unbindDisableSits()
 		local binding = sitBinding
 		if not binding then return end
 		sitBinding = nil
-		disconnectAll(binding.connections)
+		for _, connection in ipairs(binding.connections) do
+			connection:Disconnect()
+		end
+		table.clear(binding.connections)
+
+		for seat, originalCanTouch in pairs(binding.originalCanTouch) do
+			if seat and seat.Parent then
+				pcall(function()
+					seat.CanTouch = originalCanTouch
+				end)
+			end
+		end
+		table.clear(binding.originalCanTouch)
 	end
 
-	local function bindDisableSits(targetHumanoid)
+	local function bindDisableSits()
 		unbindDisableSits()
-		if destroyed or not hub.State.player_disable_sits or not targetHumanoid
-			or targetHumanoid ~= humanoid or targetHumanoid.Parent ~= character then
-			return
-		end
+		if destroyed or not hub.State.player_disable_sits then return end
 
-		local binding = { humanoid = targetHumanoid, connections = {}, pending = false }
+		local binding = { connections = {}, originalCanTouch = {} }
 		sitBinding = binding
 
-		local function stillCurrent()
-			return not destroyed and sitBinding == binding and hub.State.player_disable_sits
-				and humanoid == targetHumanoid and targetHumanoid.Parent == character
-		end
+		local function disableSeatTouch(instance)
+			if sitBinding ~= binding or not hub.State.player_disable_sits then return end
+			if not instance:IsA("Seat") and not instance:IsA("VehicleSeat") then return end
+			if binding.originalCanTouch[instance] ~= nil then return end
 
-		local function removeSeatWeld()
-			if not stillCurrent() then return end
-			local seat = targetHumanoid.SeatPart
-			if not seat then
-				if targetHumanoid.Sit then targetHumanoid.Sit = false end
-				return
-			end
-			if not seat:IsA("Seat") and not seat:IsA("VehicleSeat") then return end
+			local ok, originalCanTouch = pcall(function()
+					return instance.CanTouch
+				end)
+			if not ok then return end
 
-			-- Roblox parents the character's SeatWeld to the Seat/VehicleSeat.
-			-- Only destroy the weld that actually connects this character.
-			local rootPart = character and character:FindFirstChild("HumanoidRootPart")
-			local weld = seat:FindFirstChild("SeatWeld")
-			if weld and weld:IsA("Weld") and rootPart
-				and (weld.Part0 == rootPart or weld.Part1 == rootPart) then
-				weld:Destroy()
-			end
-
-			if targetHumanoid.Parent == character then
-				targetHumanoid.Sit = false
-				if targetHumanoid.Health > 0 then
-					targetHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-				end
+			binding.originalCanTouch[instance] = originalCanTouch
+			if originalCanTouch then
+				pcall(function()
+					instance.CanTouch = false
+				end)
 			end
 		end
 
-		local function queueSeatRelease()
-			if not stillCurrent() or binding.pending then return end
-			binding.pending = true
-			task.defer(function()
-				binding.pending = false
-				if stillCurrent() then
-					local okRelease, err = pcall(removeSeatWeld)
-					if not okRelease then warn("[EvianHub] Disable Sits error: " .. tostring(err)) end
-				end
-			end)
+		-- Existing seats and seats created while the toggle is enabled.
+		for _, instance in ipairs(workspace:GetDescendants()) do
+			disableSeatTouch(instance)
 		end
-
-		-- SeatPart changes as the seat attaches its weld. Watch it directly:
-		-- Seated/StateChanged may arrive too late or not at all in some states.
-		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("SeatPart"):Connect(function()
-			if targetHumanoid.SeatPart then queueSeatRelease() end
-		end))
-		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("Sit"):Connect(function()
-			if targetHumanoid.Sit then queueSeatRelease() end
-		end))
-		table.insert(binding.connections, targetHumanoid.Seated:Connect(function(active)
-			if active then queueSeatRelease() end
-		end))
-		table.insert(binding.connections, targetHumanoid.StateChanged:Connect(function(_, newState)
-			if newState == Enum.HumanoidStateType.Seated then queueSeatRelease() end
-		end))
-
-		-- Handle a character already attached to a seat when the toggle is enabled.
-		if targetHumanoid.SeatPart or targetHumanoid.Sit then queueSeatRelease() end
+		table.insert(binding.connections, workspace.DescendantAdded:Connect(disableSeatTouch))
 	end
 
 	local function stopFlight()
@@ -1864,7 +1838,7 @@ local function startMovement(hub, player, runService)
 
 	local function restoreCharacter()
 		stopFlight()
-		-- Release Disable Sits and restore the prior Seated-state setting.
+		-- Restore every seat's original CanTouch value and stop monitoring seats.
 		unbindDisableSits()
 		-- Disconnect enforcement before restoring the character's original values.
 		unbindWalkspeed()
@@ -1961,7 +1935,7 @@ local function startMovement(hub, player, runService)
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_disable_sits", function(enabled)
 		if enabled then
-			bindDisableSits(humanoid)
+			bindDisableSits()
 		else
 			unbindDisableSits()
 		end
