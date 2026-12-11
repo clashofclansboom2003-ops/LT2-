@@ -1692,46 +1692,24 @@ local function startMovement(hub, player, runService)
 		table.clear(list)
 	end
 
-	-- Disable Sits: block the Seated state and also reverse forced seating.
-	-- State disabling alone is not sufficient when a game calls Seat:Sit().
-	local function unbindDisableSits(restoreState)
+	-- Disable Sits: release the actual SeatWeld instead of disabling the
+	-- Seated Humanoid state. Disabling that state can leave a character welded
+	-- to a seat without the normal seated/getting-up behaviour.
+	local function unbindDisableSits()
 		local binding = sitBinding
 		if not binding then return end
 		sitBinding = nil
 		disconnectAll(binding.connections)
-		local target = binding.humanoid
-		if restoreState and target and target.Parent and binding.originalSeatedEnabled ~= nil then
-			pcall(function()
-				if target:GetStateEnabled(Enum.HumanoidStateType.Seated) ~= binding.originalSeatedEnabled then
-					target:SetStateEnabled(Enum.HumanoidStateType.Seated, binding.originalSeatedEnabled)
-				end
-			end)
-		end
 	end
 
 	local function bindDisableSits(targetHumanoid)
-		if sitBinding and sitBinding.humanoid == targetHumanoid then
-			if hub.State.player_disable_sits then return end
-			unbindDisableSits(true)
-		end
-		unbindDisableSits(true)
+		unbindDisableSits()
 		if destroyed or not hub.State.player_disable_sits or not targetHumanoid
 			or targetHumanoid ~= humanoid or targetHumanoid.Parent ~= character then
 			return
 		end
 
-		local originalEnabled
-		local ok, result = pcall(function()
-			return targetHumanoid:GetStateEnabled(Enum.HumanoidStateType.Seated)
-		end)
-		if ok then originalEnabled = result end
-
-		local binding = {
-			humanoid = targetHumanoid,
-			originalSeatedEnabled = originalEnabled,
-			connections = {},
-			pending = false,
-		}
+		local binding = { humanoid = targetHumanoid, connections = {}, pending = false }
 		sitBinding = binding
 
 		local function stillCurrent()
@@ -1739,47 +1717,61 @@ local function startMovement(hub, player, runService)
 				and humanoid == targetHumanoid and targetHumanoid.Parent == character
 		end
 
-		local function preventSitting()
+		local function removeSeatWeld()
 			if not stillCurrent() then return end
-			pcall(function()
-				if targetHumanoid:GetStateEnabled(Enum.HumanoidStateType.Seated) then
-					targetHumanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-				end
-			end)
-			if targetHumanoid.Sit then
-				targetHumanoid.Sit = false
+			local seat = targetHumanoid.SeatPart
+			if not seat then
+				if targetHumanoid.Sit then targetHumanoid.Sit = false end
+				return
 			end
-			if targetHumanoid.SeatPart or targetHumanoid:GetState() == Enum.HumanoidStateType.Seated then
-				targetHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+			if not seat:IsA("Seat") and not seat:IsA("VehicleSeat") then return end
+
+			-- Roblox parents the character's SeatWeld to the Seat/VehicleSeat.
+			-- Only destroy the weld that actually connects this character.
+			local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+			local weld = seat:FindFirstChild("SeatWeld")
+			if weld and weld:IsA("Weld") and rootPart
+				and (weld.Part0 == rootPart or weld.Part1 == rootPart) then
+				weld:Destroy()
+			end
+
+			if targetHumanoid.Parent == character then
+				targetHumanoid.Sit = false
+				if targetHumanoid.Health > 0 then
+					targetHumanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+				end
 			end
 		end
 
-		local function queuePrevention()
+		local function queueSeatRelease()
 			if not stillCurrent() or binding.pending then return end
 			binding.pending = true
 			task.defer(function()
 				binding.pending = false
 				if stillCurrent() then
-					local okPrevent, err = pcall(preventSitting)
-					if not okPrevent then warn("[EvianHub] Disable Sits error: " .. tostring(err)) end
+					local okRelease, err = pcall(removeSeatWeld)
+					if not okRelease then warn("[EvianHub] Disable Sits error: " .. tostring(err)) end
 				end
 			end)
 		end
 
-		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("Sit"):Connect(function()
-			if targetHumanoid.Sit then queuePrevention() end
-		end))
+		-- SeatPart changes as the seat attaches its weld. Watch it directly:
+		-- Seated/StateChanged may arrive too late or not at all in some states.
 		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("SeatPart"):Connect(function()
-			if targetHumanoid.SeatPart then queuePrevention() end
+			if targetHumanoid.SeatPart then queueSeatRelease() end
+		end))
+		table.insert(binding.connections, targetHumanoid:GetPropertyChangedSignal("Sit"):Connect(function()
+			if targetHumanoid.Sit then queueSeatRelease() end
+		end))
+		table.insert(binding.connections, targetHumanoid.Seated:Connect(function(active)
+			if active then queueSeatRelease() end
 		end))
 		table.insert(binding.connections, targetHumanoid.StateChanged:Connect(function(_, newState)
-			if newState == Enum.HumanoidStateType.Seated then queuePrevention() end
-		end))
-		table.insert(binding.connections, targetHumanoid.StateEnabledChanged:Connect(function(state, enabled)
-			if state == Enum.HumanoidStateType.Seated and enabled then queuePrevention() end
+			if newState == Enum.HumanoidStateType.Seated then queueSeatRelease() end
 		end))
 
-		preventSitting()
+		-- Handle a character already attached to a seat when the toggle is enabled.
+		if targetHumanoid.SeatPart or targetHumanoid.Sit then queueSeatRelease() end
 	end
 
 	local function stopFlight()
@@ -1873,7 +1865,7 @@ local function startMovement(hub, player, runService)
 	local function restoreCharacter()
 		stopFlight()
 		-- Release Disable Sits and restore the prior Seated-state setting.
-		unbindDisableSits(true)
+		unbindDisableSits()
 		-- Disconnect enforcement before restoring the character's original values.
 		unbindWalkspeed()
 		if humanoid and original then
@@ -1971,7 +1963,7 @@ local function startMovement(hub, player, runService)
 		if enabled then
 			bindDisableSits(humanoid)
 		else
-			unbindDisableSits(true)
+			unbindDisableSits()
 		end
 	end) })
 	table.insert(connections, { Disconnect = hub:On("floating_fly", function(on)
