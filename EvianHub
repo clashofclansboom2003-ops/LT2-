@@ -888,9 +888,9 @@ local function buildPlayer()
 	addSlider(lb, { id = "player_jump_height", label = "Jump power", icon = Icons.up, min = 50, max = 250, default = 50, unit = "jp" })
 	local _, rb = card(pg, O(483, 0), O(333, 200), "Character & Physics")
 	vlist(rb, 8)
-	addToggle(rb, { id = "player_infinite_jump", label = "Infinite jump", default = true })
+	addToggle(rb, { id = "player_infinite_jump", label = "Infinite jump", default = false })
 	addToggle(rb, { id = "player_disable_sits", label = "Disable sits", default = false })
-	addToggle(rb, { id = "player_hard_dragger", label = "Hard Dragger", desc = "High-torque log & plank grip", default = true })
+	addToggle(rb, { id = "player_hard_dragger", label = "Hard Dragger", desc = "High-torque log & plank grip", default = false })
 	local _, bb = card(pg, O(483, 212), O(333, 202), "BTools", "Client Tools")
 	lbl(bb, "Adds local Delete and Undo tools to your hotbar. Deleted parts can be restored with Undo.", O(0, 10), N(1, 0, 0, 40), { TextColor3 = "@sub", TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top })
 	addButton(bb, { id = "player_btools", label = "Give BTools", icon = Icons.tools, style = "primary", pos = N(0, 0, 1, -42), size = N(1, 0, 0, 42) })
@@ -901,11 +901,11 @@ local function buildVisuals()
 	local _, lb = card(pg, O(0, 0), O(402, 414), "Lighting & Atmosphere", "RENDERING")
 	vlist(lb, 8)
 	addGroupSegmented(lb, { id = "visuals_day_night", label = "Always day / night", options = { "Default", "Always day", "Always night" }, default = "Always day" })
-	addToggle(lb, { id = "visuals_remove_fog", label = "Remove fog", desc = "Clears atmospheric haze across all biomes", default = true })
+	addToggle(lb, { id = "visuals_remove_fog", label = "Remove fog", desc = "Clears atmospheric haze across all biomes", default = false })
 	addToggle(lb, { id = "visuals_shadows", label = "Shadows", desc = "Toggle global terrain and tree shadows", default = false })
 	local _, rb = card(pg, O(414, 0), O(402, 414), "World & Terrain Visibility", "ENVIRONMENT")
 	vlist(rb, 8)
-	addToggle(rb, { id = "visuals_bridge_visibility", label = "Bridge visibility", desc = "Show or hide drawbridge structure", default = true })
+	addToggle(rb, { id = "visuals_bridge_visibility", label = "Bridge visibility", desc = "Show or hide drawbridge structure", default = false })
 	addToggle(rb, { id = "visuals_remove_boulders", label = "Remove boulders", desc = "Clears volcano and safari rock obstacles", default = false })
 	addGroupSegmented(rb, { id = "visuals_water_mode", label = "Walk / remove water", options = { "Normal", "Walk water", "Remove" }, default = "Normal" })
 	addToggle(rb, { id = "visuals_long_wire", label = "Long wire", default = false })
@@ -2355,8 +2355,8 @@ local function startVisuals(hub)
 	local active = true
 	local listeners = {}
 	local values = {
-		AlwaysDay = true, AlwaysNight = false, RemoveFog = true, Shadows = false,
-		Bridge = true, RemoveBoulders = false, WalkOnWater = false, RemoveWater = false,
+		AlwaysDay = true, AlwaysNight = false, RemoveFog = false, Shadows = false,
+		Bridge = false, RemoveBoulders = false, WalkOnWater = false, RemoveWater = false,
 		LongWire = false,
 	}
 
@@ -2636,12 +2636,14 @@ local function startVisuals(hub)
 		elseif key == "RemoveFog" then
 			if enabled then startNoFog() else stopNoFog() end
 		elseif key == "Shadows" then
+			-- This control is a shadow-removal switch: ON removes shadows; OFF restores them.
+			local desired = not enabled
 			if not shadowsOverride then
-				shadowsOverride = overrideProperty(Lighting, "GlobalShadows", enabled)
+				shadowsOverride = overrideProperty(Lighting, "GlobalShadows", desired)
 			else
-				shadowsOverride.desired = enabled
-				if Lighting.GlobalShadows ~= enabled then
-					Lighting.GlobalShadows = enabled
+				shadowsOverride.desired = desired
+				if Lighting.GlobalShadows ~= desired then
+					Lighting.GlobalShadows = desired
 				end
 			end
 		elseif key == "Bridge" or key == "RemoveBoulders" or key == "WalkOnWater" or key == "RemoveWater" then
@@ -2687,9 +2689,9 @@ local function startVisuals(hub)
 
 	-- Apply the same defaults already displayed by the original controls.
 	apply("AlwaysDay", true)
-	apply("RemoveFog", true)
+	apply("RemoveFog", false)
 	apply("Shadows", false)
-	apply("Bridge", true)
+	apply("Bridge", false)
 
 	return function()
 		if not active then return end
