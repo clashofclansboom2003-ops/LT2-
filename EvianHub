@@ -126,7 +126,7 @@ local Hub = {
 	Profiles = { "Fast Grind", "Default", "Building" }, ActiveProfile = "Fast Grind",
 	FeatureStatus = { { "Wood & Milling", "ok" }, { "Base Builder", "ok" }, { "Vehicles", "ok" }, { "Player", "ok" }, { "Visuals", "ok" }, { "Automation", "ok" } },
 	Settings = {
-		animations = true, animSpeed = 1, uiScale = 1, compact = false, dragThreshold = 8, tapCooldown = 0.15,
+		animations = true, animSpeed = 1, uiScale = 0.9, compact = false, dragThreshold = 8, tapCooldown = 0.15,
 		accidentalTap = true, doubleTapGuard = true, confirmImportant = true, snap = true, lockWindow = false,
 		dragWindow = true, blockMultiTouch = true, showHubFloat = true, showFlyFloat = true,
 	},
@@ -1135,7 +1135,7 @@ local function buildSettings()
 	-- Scaling
 	currentSub = "Scaling & Compact"
 	local sc = stackCard(subs[currentSub], "Display & Scaling")
-	addSlider(sc, { id = "settings_ui_scale", label = "UI scale", min = 70, max = 130, default = 100, unit = "%" })
+	addSlider(sc, { id = "settings_ui_scale", label = "UI scale", min = 70, max = 130, default = 90, unit = "%" })
 	addToggle(sc, { id = "settings_compact_mode", label = "Compact mode (icons only)", desc = "Icon navigation and reduced header", default = false })
 	local pos = stackCard(subs[currentSub], "Interface Positioning")
 	addToggle(pos, { id = "settings_snap_edges", label = "Screen-edge snapping", default = true })
