@@ -2790,7 +2790,8 @@ local GetTree = (function()
 						local cut = model:FindFirstChild("CutEvent")
 						local base = findTrunk(model)
 						if treeClass and treeClass:IsA("StringValue") and treeClass.Value == class
-							and owner and owner:IsA("ObjectValue") and owner.Value == nil and cut and base then
+							and owner and owner:IsA("ObjectValue")
+							and (owner.Value == nil or owner.Value == LocalPlayer) and cut and base then
 							local volume = 0
 							for _, part in ipairs(model:GetDescendants()) do
 								if part:IsA("BasePart") and part.Name == "WoodSection" then
@@ -2816,17 +2817,24 @@ local GetTree = (function()
 			if container then
 				for _, tool in ipairs(container:GetChildren()) do
 					if tool:IsA("Tool") then
+						-- Backpack contains the player's hotbar tools; Character contains the currently equipped tool.
 						local toolName = tool:FindFirstChild("ToolName")
-						local module = toolName and axeClasses:FindFirstChild("AxeClass_" .. toolName.Value)
+						local validName = toolName and toolName:IsA("StringValue") and toolName.Value ~= ""
+						local module = validName and axeClasses:FindFirstChild("AxeClass_" .. toolName.Value)
 						if module and module:IsA("ModuleScript") then
 							local ok, definition = pcall(function() return require(module).new() end)
 							if ok and type(definition) == "table" then
 								local special = type(definition.SpecialTrees) == "table" and definition.SpecialTrees[class]
 								local damage = type(special) == "table" and special.Damage or definition.Damage
 								local cooldown = type(special) == "table" and special.SwingCooldown or definition.SwingCooldown
-								if type(damage) == "number" and damage > 0 and type(cooldown) == "number" and cooldown > 0
-									and (not bestStats or damage > bestStats.damage) then
-									bestTool, bestStats = tool, {damage = damage, cooldown = math.max(cooldown, 0.1)}
+								if type(damage) == "number" and damage > 0 and damage == damage
+									and type(cooldown) == "number" and cooldown > 0 and cooldown == cooldown then
+									local safeCooldown = math.max(cooldown, 0.1)
+									-- Prefer the highest tree-specific damage; use faster swing speed to break ties.
+									if not bestStats or damage > bestStats.damage
+										or (damage == bestStats.damage and safeCooldown < bestStats.cooldown) then
+										bestTool, bestStats = tool, {damage = damage, cooldown = safeCooldown}
+									end
 								end
 							end
 						end
