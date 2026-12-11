@@ -1692,6 +1692,220 @@ local function startMovement(hub, player, runService)
 		table.clear(list)
 	end
 
+	-- BTools: local-only Delete and Undo tools adapted to the new hub.
+	local btoolHistory = {}
+	local btoolDelete, btoolUndo
+	local btoolInputConn, btoolTouchConn, btoolBackpackConn, btoolCharacterConn
+	local btoolQuickBar, btoolHolderConn
+	local selectedDeleteConn, selectedUndoConn
+	local selectedDeleteTool, selectedUndoTool
+	local btoolsEnabled = false
+	local BTOOL_HISTORY_LIMIT = 50
+
+	local function btoolMessage(message, kind)
+		toast(kind or "info", "BTools · " .. message)
+	end
+
+	local function restoreBtoolEntry(entry)
+		local parent = entry and entry.parent
+		if not parent then return false end
+		local ok, stillExists = pcall(function() return parent:IsDescendantOf(game) end)
+		if not ok or not stillExists then return false end
+		local restored = pcall(function() entry.object.Parent = parent end)
+		return restored and entry.object.Parent == parent
+	end
+
+	local function undoBtoolDelete()
+		if #btoolHistory == 0 then btoolMessage("Nothing to undo", "warn"); return end
+		local index = #btoolHistory
+		if restoreBtoolEntry(btoolHistory[index]) then
+			table.remove(btoolHistory, index)
+			btoolMessage("Last deletion restored", "ok")
+		else
+			btoolMessage("Couldn't restore the most recent part", "error")
+		end
+	end
+
+	local function deleteBtoolTarget(position, isViewportPosition)
+		local camera = workspace.CurrentCamera
+		local currentCharacter = player.Character
+		if not camera or not currentCharacter then return end
+		local ray = isViewportPosition and camera:ViewportPointToRay(position.X, position.Y)
+			or camera:ScreenPointToRay(position.X, position.Y)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {currentCharacter}
+		params.IgnoreWater = true
+		local result = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+		local target = result and result.Instance
+		if not target or target == workspace.Terrain or not target:IsA("BasePart") then return end
+		local parent = target.Parent
+		if not parent then return end
+		local ok = pcall(function() target.Parent = nil end)
+		if ok and target.Parent == nil then
+			table.insert(btoolHistory, {object = target, parent = parent})
+			if #btoolHistory > BTOOL_HISTORY_LIMIT then table.remove(btoolHistory, 1) end
+		else
+			btoolMessage("Couldn't delete that part locally", "error")
+		end
+	end
+
+	local function useBtool(position, isViewportPosition)
+		if not btoolsEnabled or not player.Character then return end
+		if btoolDelete and btoolDelete.Parent == player.Character then
+			deleteBtoolTarget(position, isViewportPosition)
+		elseif btoolUndo and btoolUndo.Parent == player.Character then
+			undoBtoolDelete()
+		end
+	end
+
+	local function disconnectBtoolSelection()
+		if selectedDeleteConn then selectedDeleteConn:Disconnect(); selectedDeleteConn = nil end
+		if selectedUndoConn then selectedUndoConn:Disconnect(); selectedUndoConn = nil end
+		selectedDeleteTool, selectedUndoTool = nil, nil
+	end
+
+	local function paintBtoolQuickBar()
+		if not btoolQuickBar then return end
+		local currentCharacter = player.Character
+		local deleteSelected = currentCharacter and selectedDeleteTool and selectedDeleteTool.Parent == currentCharacter
+		local undoSelected = currentCharacter and selectedUndoTool and selectedUndoTool.Parent == currentCharacter
+		local deleteButton = btoolQuickBar:FindFirstChild("DeleteQuickSelect")
+		local undoButton = btoolQuickBar:FindFirstChild("UndoQuickSelect")
+		if deleteButton then
+			deleteButton.BackgroundColor3 = deleteSelected and col("primary") or col("raised")
+			deleteButton.TextColor3 = deleteSelected and col("bg") or col("text")
+		end
+		if undoButton then
+			undoButton.BackgroundColor3 = undoSelected and col("primary") or col("raised")
+			undoButton.TextColor3 = undoSelected and col("bg") or col("text")
+		end
+	end
+
+	local function selectBtool(tool)
+		if not btoolsEnabled then return end
+		local currentCharacter = player.Character
+		local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		if not currentHumanoid or not backpack or not tool
+			or (tool.Parent ~= backpack and tool.Parent ~= currentCharacter) then
+			btoolMessage("Tools are not ready yet", "warn")
+			return
+		end
+		local ok = pcall(function()
+			if tool.Parent == currentCharacter then currentHumanoid:UnequipTools()
+			else currentHumanoid:EquipTool(tool) end
+		end)
+		if not ok then btoolMessage("Couldn't select that tool", "error") end
+		paintBtoolQuickBar()
+	end
+
+	local function bindBtoolQuickBar(deleteTool, undoTool)
+		if not btoolQuickBar then return end
+		if selectedDeleteTool == deleteTool and selectedUndoTool == undoTool then paintBtoolQuickBar(); return end
+		disconnectBtoolSelection()
+		selectedDeleteTool, selectedUndoTool = deleteTool, undoTool
+		if deleteTool then selectedDeleteConn = deleteTool:GetPropertyChangedSignal("Parent"):Connect(paintBtoolQuickBar) end
+		if undoTool then selectedUndoConn = undoTool:GetPropertyChangedSignal("Parent"):Connect(paintBtoolQuickBar) end
+		paintBtoolQuickBar()
+	end
+
+	local function setBtoolQuickBarEnabled(enabled)
+		if not enabled then
+			disconnectBtoolSelection()
+			if btoolHolderConn then btoolHolderConn:Disconnect(); btoolHolderConn = nil end
+			if btoolQuickBar then btoolQuickBar:Destroy(); btoolQuickBar = nil end
+			return
+		end
+		if btoolQuickBar then return end
+		btoolQuickBar = make("Frame", {
+			Name = "BToolsQuickBar", AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(0.5, 0, 1, -76), Size = O(154, 38),
+			BackgroundTransparency = 1, ZIndex = 60,
+			Visible = not windowFrame.Visible, Parent = screenGui,
+		})
+		local function makeBtoolButton(name, x)
+			local button = make("TextButton", {
+				Name = name .. "QuickSelect", Position = O(x, 0), Size = O(74, 36),
+				BackgroundColor3 = "@raised", TextColor3 = "@text", Text = name,
+				TextSize = 12, ZIndex = 61, Parent = btoolQuickBar,
+			})
+			corner(button, 8)
+			stroke(button, "border", 1, 0.3)
+			return button
+		end
+		local deleteButton, undoButton = makeBtoolButton("Delete", 0), makeBtoolButton("Undo", 80)
+		deleteButton.Activated:Connect(function() selectBtool(selectedDeleteTool) end)
+		undoButton.Activated:Connect(function() selectBtool(selectedUndoTool) end)
+		btoolHolderConn = windowFrame:GetPropertyChangedSignal("Visible"):Connect(function()
+			if btoolQuickBar then btoolQuickBar.Visible = not windowFrame.Visible end
+		end)
+		paintBtoolQuickBar()
+	end
+
+	local function destroyBtoolTools()
+		if btoolDelete then btoolDelete:Destroy(); btoolDelete = nil end
+		if btoolUndo then btoolUndo:Destroy(); btoolUndo = nil end
+	end
+
+	local function refreshBtools()
+		if not btoolsEnabled then return end
+		local backpack = player:FindFirstChildOfClass("Backpack")
+		if not backpack then return end
+		local currentCharacter = player.Character
+		local function ensureTool(current, name, tip)
+			if current and (current.Parent == backpack or (currentCharacter and current.Parent == currentCharacter)) then return current end
+			if current then current:Destroy() end
+			local tool = Instance.new("Tool")
+			tool.Name, tool.ToolTip = name, tip
+			tool.RequiresHandle, tool.CanBeDropped = false, false
+			tool.Parent = backpack
+			return tool
+		end
+		btoolDelete = ensureTool(btoolDelete, "Delete", "Tap a part to delete it locally")
+		btoolUndo = ensureTool(btoolUndo, "Undo", "Tap to restore the most recent deletion")
+		bindBtoolQuickBar(btoolDelete, btoolUndo)
+	end
+
+	local function setBtoolsEnabled(enabled)
+		btoolsEnabled = enabled == true
+		if not btoolsEnabled then
+			setBtoolQuickBarEnabled(false)
+			if btoolInputConn then btoolInputConn:Disconnect(); btoolInputConn = nil end
+			if btoolTouchConn then btoolTouchConn:Disconnect(); btoolTouchConn = nil end
+			if btoolBackpackConn then btoolBackpackConn:Disconnect(); btoolBackpackConn = nil end
+			if btoolCharacterConn then btoolCharacterConn:Disconnect(); btoolCharacterConn = nil end
+			destroyBtoolTools()
+			local currentCharacter = player.Character
+			local currentHumanoid = currentCharacter and currentCharacter:FindFirstChildOfClass("Humanoid")
+			if currentHumanoid then pcall(function() currentHumanoid:UnequipTools() end) end
+			return
+		end
+		if not btoolInputConn then
+			btoolInputConn = UserInputService.InputBegan:Connect(function(input, processed)
+				if not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then useBtool(input.Position, false) end
+			end)
+			btoolTouchConn = UserInputService.TouchTapInWorld:Connect(function(position, processedByUI)
+				if not processedByUI then useBtool(position, true) end
+			end)
+			btoolBackpackConn = player.ChildAdded:Connect(function(child)
+				if child:IsA("Backpack") then task.defer(refreshBtools) end
+			end)
+			btoolCharacterConn = player.CharacterAdded:Connect(function() task.defer(refreshBtools) end)
+		end
+		setBtoolQuickBarEnabled(true)
+		refreshBtools()
+		btoolMessage("Delete and Undo tools added to your hotbar", "ok")
+	end
+
+	local function cleanupBtools()
+		setBtoolsEnabled(false)
+		for index = #btoolHistory, 1, -1 do
+			if restoreBtoolEntry(btoolHistory[index]) then table.remove(btoolHistory, index) end
+		end
+		if #btoolHistory > 0 then warn("BTools: some locally deleted parts could not be restored because their original parent is unavailable") end
+	end
+
 	-- Hard Dragger: strengthen LT2's existing grab controller without taking
 	-- over selection, release, or network ownership from the game.
 	local HardDragger = (function()
@@ -2094,11 +2308,10 @@ local function startMovement(hub, player, runService)
 		if humanoid then humanoid.UseJumpPower = true humanoid.JumpPower = value end
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_disable_sits", function(enabled)
-		if enabled then
-			bindDisableSits()
-		else
-			unbindDisableSits()
-		end
+		if enabled then bindDisableSits() else unbindDisableSits() end
+	end) })
+	table.insert(connections, { Disconnect = hub:On("player_btools", function()
+		setBtoolsEnabled(not btoolsEnabled)
 	end) })
 	table.insert(connections, { Disconnect = hub:On("player_hard_dragger", function(enabled)
 		HardDragger.setEnabled(enabled)
@@ -2122,6 +2335,7 @@ local function startMovement(hub, player, runService)
 		if destroyed then return end
 		destroyed = true
 		HardDragger.cleanup()
+		cleanupBtools()
 		disconnectAll(connections)
 		disconnectAll(characterConnections)
 		restoreCharacter()
