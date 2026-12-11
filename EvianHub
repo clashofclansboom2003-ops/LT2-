@@ -1551,15 +1551,15 @@ local function makeFloat(key, w, h, defaultFn, onTap)
 end
 
 local function buildFloats()
-	local hubF = makeFloat("hub", 124, 36, function() return 10, 70 end, function()
+	local hubF = makeFloat("hub", 99, 29, function() return 10, 70 end, function()
 		if tapAllowed("float_hub") then setWindowVisible(not Hub.WindowVisible) end
 	end)
 	lbl(hubF.frame, Icons.logo .. "  EVIAN HUB", O(14, 0), N(1, -34, 1, 0), { Font = F.bold, TextSize = 11, TextColor3 = "@accent" })
-	lbl(hubF.frame, "⋮⋮", N(1, -22, 0, 0), O(14, 36), { TextColor3 = "@dim", TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center })
+	lbl(hubF.frame, "⋮⋮", N(1, -22, 0, 0), O(14, 29), { TextColor3 = "@dim", TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center })
 	local flyToggle
-	local flyF = makeFloat("fly", 98, 36, function() return 10, 116 end, function() if flyToggle then flyToggle() end end)
+	local flyF = makeFloat("fly", 78, 29, function() return 10, 109 end, function() if flyToggle then flyToggle() end end)
 	local flyLabel = lbl(flyF.frame, "", O(14, 0), N(1, -34, 1, 0), { Font = F.bold, TextSize = 11 })
-	local flyDot = lbl(flyF.frame, Icons.dot, N(1, -24, 0, 0), O(14, 36), { TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center })
+	local flyDot = lbl(flyF.frame, Icons.dot, N(1, -24, 0, 0), O(14, 29), { TextSize = 10, TextXAlignment = Enum.TextXAlignment.Center })
 	local c = register({ id = "floating_fly", type = "toggle", label = "FLY", category = "Floating" })
 	local on = false
 	local function paint()
