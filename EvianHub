@@ -383,30 +383,54 @@ local function openPopup(anchor, items, current, onPick, opts)
 	local ap = (anchor.AbsolutePosition - windowFrame.AbsolutePosition) / s
 	local asz = anchor.AbsoluteSize / s
 	local itemH = 34
-	local h = math.min(#items * itemH + 8, 176)
+	local searchable = opts.searchable == true
+	local searchH = searchable and 36 or 0
+	local maxH = 176
+	local h = math.min(#items * itemH + 8 + searchH, maxH)
 	local w = opts.width or asz.X
 	local x = opts.alignRight and (ap.X + asz.X - w) or ap.X
 	x = math.clamp(x, 4, REF_W - w - 4)
 	local y = ap.Y + asz.Y + 4
-	if y + h > REF_H - 4 then y = ap.Y - h - 4 end -- intelligent flip above
-	local list = make("ScrollingFrame", { Position = O(x, y), Size = O(w, h), BackgroundTransparency = 0, BackgroundColor3 = "@raised", ScrollBarThickness = 2, CanvasSize = O(0, #items * itemH + 8), Parent = popupLayer })
+	if y + h > REF_H - 4 then y = ap.Y - h - 4 end
+	local list = make("ScrollingFrame", { Position = O(x, y + searchH), Size = O(w, h - searchH), BackgroundTransparency = 0, BackgroundColor3 = "@raised", ScrollBarThickness = 2, CanvasSize = O(0, 0), Parent = popupLayer })
 	corner(list, 8) stroke(list, "border") pad(list, 4) vlist(list, 0)
-	for _, item in ipairs(items) do
-		local sel = item.label == current
-		local b = make("TextButton", { Size = N(1, 0, 0, itemH), BackgroundColor3 = "@panel", BackgroundTransparency = sel and 0 or 1, Parent = list })
-		corner(b, 6)
-		local x0 = 10
-		if item.color then
-			local sw = make("Frame", { Position = O(10, 10), Size = O(14, 14), BackgroundColor3 = item.color, Parent = b })
-			corner(sw, 3)
-			x0 = 32
-		end
-		lbl(b, item.label, O(x0, 0), N(1, -x0 - 26, 1, 0), { Font = sel and F.bold or F.med, TextSize = 12 })
-		if sel then lbl(b, Icons.check, N(1, -24, 0, 0), O(16, itemH), { TextColor3 = "@accent", TextXAlignment = Enum.TextXAlignment.Center }) end
-		b.Activated:Connect(function() closePopup() onPick(item) end)
+	local searchBox
+	if searchable then
+		searchBox = make("TextBox", { Position = O(x, y), Size = O(w, 32), BackgroundColor3 = "@raised", Font = F.med, TextSize = 12, TextColor3 = col("text"), PlaceholderColor3 = col("sub"), PlaceholderText = "Search tree types...", Text = "", ClearTextOnFocus = false, Parent = popupLayer })
+		corner(searchBox, 7) stroke(searchBox, "border") pad(searchBox, 10, 0, 10, 0)
 	end
+	local function renderRows(query)
+		clearChildren(list)
+		local filtered = {}
+		query = string.lower(query or "")
+		for _, item in ipairs(items) do
+			if query == "" or string.find(string.lower(item.label), query, 1, true) then table.insert(filtered, item) end
+		end
+		if #filtered == 0 then
+			lbl(list, "No matching trees", O(8, 0), N(1, -16, 0, 34), { TextColor3 = "@sub", TextSize = 12 })
+		else
+			for _, item in ipairs(filtered) do
+				local sel = item.label == current
+				local unavailable = item.unobtainable == true
+				local b = make("TextButton", { Size = N(1, 0, 0, itemH), BackgroundColor3 = "@panel", BackgroundTransparency = sel and 0 or 1, Text = "", AutoButtonColor = not unavailable, Active = not unavailable, Parent = list })
+				corner(b, 6)
+				local x0 = 10
+				if item.color then
+					local swatch = make("Frame", { Position = O(10, 10), Size = O(14, 14), BackgroundColor3 = item.color, Parent = b })
+					corner(swatch, 3)
+					x0 = 32
+				end
+				local rowText = unavailable and (item.label .. " (Unobtainable)") or item.label
+				lbl(b, rowText, O(x0, 0), N(1, -x0 - 26, 1, 0), { Font = sel and F.bold or F.med, TextSize = 12, TextColor3 = unavailable and "@sub" or "@text" })
+				if sel then lbl(b, "✓", N(1, -24, 0, 0), O(16, itemH), { TextColor3 = "@accent", TextXAlignment = Enum.TextXAlignment.Center }) end
+				if not unavailable then b.Activated:Connect(function() closePopup() onPick(item) end) end
+			end
+		end
+		list.CanvasSize = O(0, #filtered * itemH + 8)
+	end
+	renderRows("")
+	if searchBox then searchBox:GetPropertyChangedSignal("Text"):Connect(function() renderRows(searchBox.Text) end) end
 end
-
 local panels = {}
 local function openPanel(key, title, w, h, build)
 	if panels[key] and panels[key].Parent then
@@ -688,7 +712,7 @@ local function addDropdown(parent, spec)
 	local sw = make("Frame", { Position = O(12, 12), Size = O(14, 14), Visible = false, BackgroundColor3 = Color3.new(1, 1, 1), Parent = btn })
 	corner(sw, 3)
 	local text = lbl(btn, "", O(14, 0), N(1, -44, 1, 0), { Font = F.med, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
-	lbl(btn, Icons.down, N(1, -28, 0, 0), O(20, 38), { TextColor3 = "@sub", TextXAlignment = Enum.TextXAlignment.Center })
+	lbl(btn, "▼", N(1, -28, 0, 0), O(20, 38), { TextColor3 = "@sub", TextXAlignment = Enum.TextXAlignment.Center, TextSize = 10 })
 	local current
 	local function set(label, silent)
 		current = label
@@ -704,7 +728,7 @@ local function addDropdown(parent, spec)
 	c.set = set
 	set(spec.default or items[1].label, true)
 	btn.Activated:Connect(function()
-		if tapAllowed(spec.id) then openPopup(btn, items, current, function(it) set(it.label) end) end
+		if tapAllowed(spec.id) then openPopup(btn, items, current, function(it) set(it.label) end, { searchable = spec.searchable == true }) end
 	end)
 	return btn
 end
@@ -914,8 +938,8 @@ local function buildWood()
 	local pg = newPage("Wood")
 	local _, ta = card(pg, O(0, 0), O(332, 202), "Tree Acquisition", "PRIMARY")
 	lbl(ta, "Tree type", O(0, 0), N(1, 0, 0, 16), { Font = F.bold, TextSize = 11 })
-	addDropdown(ta, { id = "wood_tree_type", label = "Tree type", pos = O(0, 20), size = N(1, 0, 0, 38), default = "Phantom Wood",
-		items = { "Generic", "Walnut", "Cherry", "Birch", "Pine", "Koa", "Fir", "Volcano", "Palm", "Frost", "Spooky", "Cave Crawler", "Snow Glow", "Gold Swamp", "Phantom Wood" } })
+	addDropdown(ta, { id = "wood_tree_type", label = "Tree type", pos = O(0, 20), size = N(1, 0, 0, 38), default = "Phantom", searchable = true,
+		items = { "Oak", "Birch", "Cherry", "Elm", "Walnut", "Koa", "Fir", "Pine", "Palm", "Volcano", "Snowglow", "Gold", "Zombie", "Cavecrawler", "Frost", "Phantom", "Blue Spruce", "Spooky", "Sinister", { label = "Pink", unobtainable = true } } })
 	addSlider(ta, { id = "wood_amount", label = "Amount", compact = true, min = 1, max = 50, default = 1, pos = O(0, 66), size = N(1, 0, 0, 46) })
 	addButton(ta, { id = "wood_get_tree", label = "Get tree", icon = Icons.Wood, style = "primary", pos = N(0, 0, 1, -42), size = N(1, 0, 0, 42) })
 	local _, wl = card(pg, O(0, 214), O(332, 200), "World & LoneCave")
