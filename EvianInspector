@@ -818,6 +818,9 @@ end
 ---------------------------------------------------------------------
 -- 7. FULL ACCESSIBLE-GAME SCAN
 ---------------------------------------------------------------------
+local explorerSearchBox, renderExplorer
+local mechanicsSearchBox, renderMechanics
+local recorderSummary, renderRecorder
 local overviewObjectCount
 local overviewServiceCount
 local overviewRemoteCount
@@ -1232,7 +1235,7 @@ addStroke(explorerRight, C.border, 0.3)
 addLabel(explorerLeft, "SEARCH GAME OBJECTS", UDim2.fromOffset(10, 6), UDim2.fromOffset(250, 20), {
     Color = C.yellow, Size = 10, Font = FONT_BOLD,
 })
-local explorerSearchBox = addTextBox(explorerLeft, "Name, class or path...", UDim2.fromOffset(9, 31), UDim2.fromOffset(226, 30))
+explorerSearchBox = addTextBox(explorerLeft, "Name, class or path...", UDim2.fromOffset(9, 31), UDim2.fromOffset(226, 30))
 local explorerSearchButton = addButton(explorerLeft, "SEARCH", UDim2.fromOffset(241, 31), UDim2.fromOffset(77, 30), {
     Background = C.yellow, Color = C.bg, Size = 9,
 })
@@ -1307,7 +1310,7 @@ local function inspectRecord(instance, record)
     setStatus("Selected " .. record.className .. ": " .. record.path, true)
 end
 
-local function renderExplorer()
+renderExplorer = function()
     clearRows(explorerList)
     if #currentData.records == 0 then
         explorerCount.Text = "Run a full scan from Overview first."
@@ -1386,7 +1389,7 @@ addLabel(mechanicsPage, "MECHANIC RESEARCH", UDim2.fromOffset(4, 0), UDim2.fromO
 addLabel(mechanicsPage, "Choose a topic to filter the full scan. Results are clues, not proof of server-side logic.", UDim2.fromOffset(4, 22), UDim2.fromOffset(800, 19), {
     Color = C.sub, Size = 9,
 })
-local mechanicsSearchBox = addTextBox(mechanicsPage, "Filter results by name or path...", UDim2.fromOffset(4, 46), UDim2.fromOffset(305, 30))
+mechanicsSearchBox = addTextBox(mechanicsPage, "Filter results by name or path...", UDim2.fromOffset(4, 46), UDim2.fromOffset(305, 30))
 local mechanicsCount = addLabel(mechanicsPage, "No scan data available.", UDim2.fromOffset(322, 46), UDim2.fromOffset(480, 30), {
     Color = C.sub, Size = 9,
 })
@@ -1426,7 +1429,7 @@ end
 
 local mechanicsList = addScroll(mechanicsPage, UDim2.fromOffset(4, 121), UDim2.fromOffset(808, 246))
 
-function renderMechanics()
+renderMechanics = function()
     clearRows(mechanicsList)
     if #currentData.records == 0 then
         mechanicsCount.Text = "Run a full scan first."
@@ -1517,12 +1520,12 @@ local clearBaselineButton = addButton(recorderPage, "CLEAR BASELINE", UDim2.from
 local copyDiffButton = addButton(recorderPage, "COPY DIFF", UDim2.fromOffset(495, 51), UDim2.fromOffset(105, 34), {
     Background = C.raised, Color = C.yellow, Size = 9,
 })
-local recorderSummary = addLabel(recorderPage, "No baseline captured.", UDim2.fromOffset(4, 91), UDim2.fromOffset(800, 25), {
+recorderSummary = addLabel(recorderPage, "No baseline captured.", UDim2.fromOffset(4, 91), UDim2.fromOffset(800, 25), {
     Color = C.sub, Size = 9,
 })
 local recorderList = addScroll(recorderPage, UDim2.fromOffset(4, 122), UDim2.fromOffset(808, 245))
 
-function renderRecorder()
+renderRecorder = function()
     clearRows(recorderList)
     if not recorderBaseline then
         recorderSummary.Text = "No baseline. Run a full scan, then press CAPTURE BEFORE."
