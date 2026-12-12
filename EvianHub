@@ -707,13 +707,13 @@ local function addDropdown(parent, spec)
 	local c = register({ id = spec.id, type = "dropdown", label = spec.label })
 	local items = {}
 	for _, it in ipairs(spec.items) do table.insert(items, type(it) == "table" and it or { label = it }) end
-	local btn = make("Frame", { Position = spec.pos or UDim2.new(), Size = spec.size or N(1, 0, 0, 38), BackgroundColor3 = "@inset", Parent = parent })
+	local inlineSearch = spec.inlineSearch == true
+	local btn = make(inlineSearch and "Frame" or "TextButton", { Position = spec.pos or UDim2.new(), Size = spec.size or N(1, 0, 0, 38), BackgroundColor3 = "@inset", Parent = parent })
 	corner(btn, 8) stroke(btn, "border")
 	c.frame = btn
 	local sw = make("Frame", { Position = O(12, 12), Size = O(14, 14), Visible = false, BackgroundColor3 = Color3.new(1, 1, 1), Parent = btn })
 	corner(sw, 3)
 	local current
-	local inlineSearch = spec.inlineSearch == true
 	local searching = false
 	local text
 	if inlineSearch then
@@ -734,13 +734,14 @@ local function addDropdown(parent, spec)
 	end
 	c.set = set
 	set(spec.default or items[1].label, true)
-	local arrow = make("TextButton", { Position = N(1, -36, 0, 0), Size = O(36, 38), BackgroundTransparency = 1, Text = "▼", Font = F.med, TextSize = 10, TextColor3 = col("sub"), Parent = btn })
-	arrow.Activated:Connect(function()
-		if not tapAllowed(spec.id) then return end
-		if inlineSearch then searching = false text.Text = current end
-		openPopup(btn, items, current, function(it) set(it.label) end, { searchable = false })
-	end)
 	if inlineSearch then
+		local arrow = make("TextButton", { Position = N(1, -36, 0, 0), Size = O(36, 38), BackgroundTransparency = 1, Text = "▼", Font = F.med, TextSize = 10, TextColor3 = col("sub"), Parent = btn })
+		arrow.Activated:Connect(function()
+			if not tapAllowed(spec.id) then return end
+			searching = false
+			text.Text = current
+			openPopup(btn, items, current, function(it) set(it.label) end, { searchable = false })
+		end)
 		text.Focused:Connect(function()
 			searching = true
 			text.CursorPosition = #text.Text + 1
@@ -751,10 +752,9 @@ local function addDropdown(parent, spec)
 			if searching then text.Text = current searching = false end
 		end)
 	else
-		btn.InputBegan:Connect(function(input)
-			if isPress(input) and tapAllowed(spec.id) then
-				openPopup(btn, items, current, function(it) set(it.label) end, { searchable = spec.searchable == true })
-			end
+		lbl(btn, "▼", N(1, -28, 0, 0), O(20, 38), { TextColor3 = "@sub", TextXAlignment = Enum.TextXAlignment.Center, TextSize = 10 })
+		btn.Activated:Connect(function()
+			if tapAllowed(spec.id) then openPopup(btn, items, current, function(it) set(it.label) end, { searchable = spec.searchable == true }) end
 		end)
 	end
 	return btn
