@@ -3989,15 +3989,38 @@ local BringAllLogs = (function()
             -- Clone the actual dragger part supplied by LT2; do not fabricate a substitute.
             dragger = template:Clone()
             dragger.Name = "EvianBringAllLogsDragger"
-            dragger.CFrame = CFrame.new(part.Position, part.Position + flatDirection)
             local bodyPosition = dragger:FindFirstChildOfClass("BodyPosition")
             local bodyGyro = dragger:FindFirstChildOfClass("BodyGyro")
             local weld = dragger:FindFirstChildOfClass("Weld")
             if not bodyPosition or not bodyGyro or not weld then error("LT2 dragger template is incomplete") end
+
+            -- Turn the log's longest local axis upright before attaching it.
+            -- This handles logs whose length runs along X, Y, or Z.
+            local localLongAxis
+            if part.Size.X >= part.Size.Y and part.Size.X >= part.Size.Z then
+                localLongAxis = Vector3.new(1, 0, 0)
+            elseif part.Size.Y >= part.Size.X and part.Size.Y >= part.Size.Z then
+                localLongAxis = Vector3.new(0, 1, 0)
+            else
+                localLongAxis = Vector3.new(0, 0, 1)
+            end
+            local worldLongAxis = part.CFrame:VectorToWorldSpace(localLongAxis).Unit
+            local worldUp = Vector3.new(0, 1, 0)
+            local dot = math.clamp(worldLongAxis:Dot(worldUp), -1, 1)
+            local axis = worldLongAxis:Cross(worldUp)
+            local uprightRotation
+            if axis.Magnitude < 0.001 then
+                uprightRotation = dot < 0 and CFrame.fromAxisAngle(Vector3.new(1, 0, 0), math.pi) or CFrame.new()
+            else
+                uprightRotation = CFrame.fromAxisAngle(axis.Unit, math.acos(dot))
+            end
+            local uprightCFrame = CFrame.new(part.Position) * (uprightRotation * part.CFrame.Rotation)
+            dragger.CFrame = uprightCFrame
             bodyPosition.Position = destination
             weld.Part0 = dragger
             weld.Part1 = part
-            weld.C0 = dragger.CFrame:Inverse() * part.CFrame
+            weld.C0 = CFrame.new()
+            weld.C1 = CFrame.new()
             weld.Parent = dragger
             dragger.Parent = workspace
 
@@ -4006,7 +4029,7 @@ local BringAllLogs = (function()
             while valid(current) and rootModel.Parent and dragItem.Parent and part.Parent
                 and not part.Anchored and os.clock() - startedAt < 7 do
                 bodyPosition.Position = destination
-                bodyGyro.CFrame = CFrame.new(dragger.Position, current.root.Position)
+                bodyGyro.CFrame = CFrame.new(dragger.Position) * uprightCFrame.Rotation
                 if os.clock() >= nextRemote then
                     remote:FireServer(dragItem)
                     nextRemote = os.clock() + 0.5
