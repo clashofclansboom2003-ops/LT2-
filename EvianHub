@@ -3920,18 +3920,21 @@ Hub:On("wood_dismember_tree", function()
 end)
 screenGui.Destroying:Connect(DismemberTree.cleanup)
 
--- BRING ALL LOGS: teleport to each owned log, use LT2's dragger, then return.
+-- BRING ALL LOGS: use LT2's drag notification and direct model positioning.
 local BringAllLogs = (function()
     local job
     local button = Hub.Controls.wood_bring_all_logs and Hub.Controls.wood_bring_all_logs.frame
+
     local function paint(active)
         if button and button.Parent then
             button.Text = active and "⤓  Stop bringing" or "⤓  Bring all logs"
         end
     end
+
     local function notify(message)
         toast("info", "Bring All Logs · " .. tostring(message))
     end
+
     local function valid(current)
         return job == current and not current.cancelled
             and current.character == LocalPlayer.Character
@@ -3939,6 +3942,7 @@ local BringAllLogs = (function()
             and current.root and current.root.Parent == current.character
             and current.humanoid.Health > 0
     end
+
     local function findPart(model)
         local fallback
         for _, item in ipairs(model:GetDescendants()) do
@@ -3949,38 +3953,22 @@ local BringAllLogs = (function()
         end
         return fallback
     end
+
     local function getDragItem(part, rootModel, getItem)
         local ok, item = pcall(getItem, part)
         if ok and item and item:IsA("Model") then return item end
         return rootModel
     end
-    local function dragOne(current, rootModel, part, dragItem, remote, runService, template, slotIndex)
-        if not valid(current) or not rootModel.Parent or not part.Parent then return false, "stopped" end
-        if part.Anchored then return false, "anchored" end
-        local owner = dragItem:FindFirstChild("Owner")
-        if not owner or not owner:IsA("ObjectValue") or owner.Value ~= LocalPlayer then
-            return false, "not owned"
-        end
-        local permissionOk, permitted = pcall(function()
-            return current.permission:UserCanInteract(LocalPlayer, dragItem, "Grab")
-        end)
-        if not permissionOk or not permitted then return false, "permission denied" end
 
-        local originalCFrame = current.root.CFrame
-        local originalPivot = current.character:GetPivot()
-        local offset = part.Position - current.root.Position
-        local approach = part.Position - Vector3.new(0, 0, 0)
-        local flatDirection = Vector3.new(originalCFrame.LookVector.X, 0, originalCFrame.LookVector.Z)
-        if flatDirection.Magnitude < 0.01 then flatDirection = Vector3.new(0, 0, -1) end
-        flatDirection = flatDirection.Unit
-        local approachPosition = part.Position - flatDirection * 7
-        -- Unlimited square-spiral drop slots around the saved player position.
-        local n = math.max(0, (slotIndex or 1) - 1)
+    local function getSlot(index, originCFrame)
+        -- Unlimited square-spiral positions, with the first log directly beside the player.
+        local n = math.max(0, index - 1)
         local layer = math.ceil((math.sqrt(n + 1) - 1) / 2)
         local leg = 2 * layer
         local maximum = (2 * layer + 1) ^ 2 - 1
         local distance = maximum - n
         local gridX, gridZ
+
         if layer == 0 then
             gridX, gridZ = 0, 0
         elseif distance < leg then
@@ -3992,32 +3980,47 @@ local BringAllLogs = (function()
         else
             gridX, gridZ = layer, layer - (distance - 3 * leg)
         end
+
+        local flatForward = Vector3.new(originCFrame.LookVector.X, 0, originCFrame.LookVector.Z)
+        if flatForward.Magnitude < 0.001 then flatForward = Vector3.new(0, 0, -1) end
+        flatForward = flatForward.Unit
+
         local spacing = 3.5
-        local destination = originalCFrame.Position
-            + originalCFrame.RightVector * (gridX * spacing)
+        return originCFrame.Position
+            + originCFrame.RightVector * (gridX * spacing)
             + Vector3.new(0, 2, 0)
-            + flatDirection * (gridZ * spacing)
-        local dragger
+            + flatForward * (gridZ * spacing)
+    end
+
+    local function zeroVelocity(model)
+        for _, item in ipairs(model:GetDescendants()) do
+            if item:IsA("BasePart") then
+                pcall(function()
+                    item.AssemblyLinearVelocity = Vector3.zero
+                    item.AssemblyAngularVelocity = Vector3.zero
+                end)
+            end
+        end
+    end
+
+    local function moveOne(current, rootModel, part, dragItem, remote, slotIndex)
+        if not valid(current) or not rootModel.Parent or not part.Parent then
+            return false, "stopped"
+        end
+        if part.Anchored then return false, "anchored" end
+
+        local owner = dragItem:FindFirstChild("Owner")
+        if not owner or not owner:IsA("ObjectValue") or owner.Value ~= LocalPlayer then
+            return false, "not owned"
+        end
+
+        local permissionOk, permitted = pcall(function()
+            return current.permission:UserCanInteract(LocalPlayer, dragItem, "Grab")
+        end)
+        if not permissionOk or not permitted then return false, "permission denied" end
 
         local ok, err = pcall(function()
-            -- LT2 only permits a normal grab at close range, so approach the log first.
-            current.character:PivotTo(CFrame.new(approachPosition, part.Position))
-            runService.Heartbeat:Wait()
-            task.wait(0.15)
-            if not valid(current) or not part.Parent then error("stopped") end
-            local head = current.character:FindFirstChild("Head")
-            if not head or (part.Position - head.Position).Magnitude > 11 then error("still out of grab range") end
-
-            -- Clone the actual dragger part supplied by LT2; do not fabricate a substitute.
-            dragger = template:Clone()
-            dragger.Name = "EvianBringAllLogsDragger"
-            local bodyPosition = dragger:FindFirstChildOfClass("BodyPosition")
-            local bodyGyro = dragger:FindFirstChildOfClass("BodyGyro")
-            local weld = dragger:FindFirstChildOfClass("Weld")
-            if not bodyPosition or not bodyGyro or not weld then error("LT2 dragger template is incomplete") end
-
-            -- Turn the log's longest local axis upright before attaching it.
-            -- This handles logs whose length runs along X, Y, or Z.
+            -- Rotate the log's longest local axis upright without changing its shape.
             local localLongAxis
             if part.Size.X >= part.Size.Y and part.Size.X >= part.Size.Z then
                 localLongAxis = Vector3.new(1, 0, 0)
@@ -4026,69 +4029,82 @@ local BringAllLogs = (function()
             else
                 localLongAxis = Vector3.new(0, 0, 1)
             end
+
             local worldLongAxis = part.CFrame:VectorToWorldSpace(localLongAxis).Unit
             local worldUp = Vector3.new(0, 1, 0)
             local dot = math.clamp(worldLongAxis:Dot(worldUp), -1, 1)
             local axis = worldLongAxis:Cross(worldUp)
             local uprightRotation
+
             if axis.Magnitude < 0.001 then
-                uprightRotation = dot < 0 and CFrame.fromAxisAngle(Vector3.new(1, 0, 0), math.pi) or CFrame.new()
+                uprightRotation = dot < 0
+                    and CFrame.fromAxisAngle(Vector3.new(1, 0, 0), math.pi)
+                    or CFrame.new()
             else
                 uprightRotation = CFrame.fromAxisAngle(axis.Unit, math.acos(dot))
             end
-            local uprightCFrame = CFrame.new(part.Position) * (uprightRotation * part.CFrame.Rotation)
-            dragger.CFrame = uprightCFrame
-            bodyPosition.Position = destination
-            weld.Part0 = dragger
-            weld.Part1 = part
-            weld.C0 = CFrame.new()
-            weld.C1 = CFrame.new()
-            weld.Parent = dragger
-            dragger.Parent = workspace
 
-            local startedAt, nextRemote = os.clock(), 0
-            local reached = false
-            while valid(current) and rootModel.Parent and dragItem.Parent and part.Parent
-                and not part.Anchored and os.clock() - startedAt < 7 do
-                bodyPosition.Position = destination
-                bodyGyro.CFrame = CFrame.new(dragger.Position) * uprightCFrame.Rotation
-                if os.clock() >= nextRemote then
-                    remote:FireServer(dragItem)
-                    nextRemote = os.clock() + 0.5
+            local destination = getSlot(slotIndex, current.originCFrame)
+            local targetPartCFrame = CFrame.new(destination)
+                * uprightRotation * part.CFrame.Rotation
+
+            -- Apply the same transform to the complete log model, not just one part.
+            local modelPivot = rootModel:GetPivot()
+            local transform = targetPartCFrame * part.CFrame:Inverse()
+            local targetPivot = transform * modelPivot
+
+            -- Community LT2 scripts use this remote before/after PivotTo updates.
+            -- Repeat briefly to give the game's physics replication time to register it.
+            for attempt = 1, 18 do
+                if not valid(current) then error("stopped") end
+                if not rootModel.Parent or not part.Parent or part.Anchored then
+                    error("log became unavailable")
                 end
-                if (part.Position - destination).Magnitude <= 4 then
-                    reached = true
-                    break
-                end
-                runService.Heartbeat:Wait()
+
+                remote:FireServer(dragItem)
+                rootModel:PivotTo(targetPivot)
+                zeroVelocity(rootModel)
+                remote:FireServer(dragItem)
+
+                task.wait()
             end
-            if not reached then error("log did not reach the saved position") end
+
+            -- Final position correction and a short settle period.
+            if not valid(current) then error("stopped") end
+            rootModel:PivotTo(targetPivot)
+            zeroVelocity(rootModel)
+            task.wait(0.12)
+
+            if not rootModel.Parent or not part.Parent then error("log disappeared") end
+            if (part.Position - destination).Magnitude > 8 then
+                error("position did not replicate; log may have been rejected by the game")
+            end
         end)
 
-        if dragger then pcall(function() dragger:Destroy() end) end
-        -- Always restore the player's saved position, including on errors or cancellation.
-        if current.character and current.character.Parent and current.humanoid.Health > 0 then
-            pcall(function() current.character:PivotTo(originalPivot) end)
-        end
         if not ok then
             if tostring(err):find("stopped", 1, true) then return false, "stopped" end
             warn("[EvianHub] Bring All Logs:", err)
             return false, tostring(err)
         end
+
         return true
     end
+
     local function stop()
         if job then
             job.cancelled = true
-            notify("Stopping after the current log...")
+            notify("Stopping after the current movement step...")
         end
     end
+
     local function start()
         if job then stop(); return end
+
         if Hub.State.floating_fly == true then
             notify("Turn Fly off before starting.")
             return
         end
+
         local character = LocalPlayer.Character
         local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -4096,13 +4112,14 @@ local BringAllLogs = (function()
             notify("Your character is not ready.")
             return
         end
+
         for _, child in ipairs(character:GetChildren()) do
-            if child:IsA("Tool") then notify("Put away your held tool first."); return end
+            if child:IsA("Tool") then
+                notify("Put away your held tool first.")
+                return
+            end
         end
-        local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        local draggingGui = playerGui and playerGui:FindFirstChild("ItemDraggingGUI")
-        local draggerScript = draggingGui and draggingGui:FindFirstChild("Dragger")
-        local template = draggerScript and draggerScript:FindFirstChild("Dragger")
+
         local storage = game:GetService("ReplicatedStorage")
         local interaction = storage:FindFirstChild("Interaction")
         local remote = interaction and interaction:FindFirstChild("ClientIsDragging")
@@ -4110,57 +4127,86 @@ local BringAllLogs = (function()
         local getItemModule = util and util:FindFirstChild("GetItem")
         local permissionModule = interaction and interaction:FindFirstChild("InteractionPermission")
         local logs = workspace:FindFirstChild("LogModels")
-        if not template or not template:IsA("BasePart") or not remote or not remote:IsA("RemoteEvent")
+
+        if not remote or not remote:IsA("RemoteEvent")
             or not getItemModule or not permissionModule or not logs then
-            notify("LT2's dragger or interaction components were not found. No logs moved.")
+            notify("LT2 interaction components were not found. No logs moved.")
             return
         end
-        local ok, getItem = pcall(require, getItemModule)
+
+        local getItemOk, getItem = pcall(require, getItemModule)
         local permissionOk, permission = pcall(require, permissionModule)
-        if not ok or type(getItem) ~= "function" or not permissionOk or type(permission) ~= "table"
+        if not getItemOk or type(getItem) ~= "function"
+            or not permissionOk or type(permission) ~= "table"
             or type(permission.UserCanInteract) ~= "function" then
-            notify("Could not load LT2's drag checks.")
+            notify("Could not load LT2's log permission checks.")
             return
         end
+
         local current = {
-            character = character, humanoid = humanoid, root = root,
-            permission = permission, cancelled = false
+            character = character,
+            humanoid = humanoid,
+            root = root,
+            permission = permission,
+            originCFrame = root.CFrame,
+            cancelled = false,
         }
+
         job = current
         paint(true)
-        local moved, skipped = 0, 0
+
         local candidates = logs:GetChildren()
-        notify("Found " .. #candidates .. " log model(s). Starting collection...")
+        local moved, skipped = 0, 0
+        notify("Found " .. #candidates .. " log model(s). Starting direct positioning...")
+
         task.spawn(function()
-            local runService = game:GetService("RunService")
             local placementIndex = 0
+
             for _, rootModel in ipairs(candidates) do
                 if not valid(current) then break end
+
                 if rootModel.Parent == logs and rootModel:IsA("Model") then
                     local part = findPart(rootModel)
                     if part then
                         local dragItem = getDragItem(part, rootModel, getItem)
-                        if dragItem and dragItem:IsA("Model") and dragItem:FindFirstChild("TreeClass", true) then
+                        if dragItem and dragItem:IsA("Model")
+                            and dragItem:FindFirstChild("TreeClass", true) then
                             placementIndex = placementIndex + 1
-                            local didMove = dragOne(current, rootModel, part, dragItem, remote, runService, template, placementIndex)
-                            if didMove then moved = moved + 1 else skipped = skipped + 1 end
-                            if valid(current) then task.wait(0.2) end
+                            local didMove = moveOne(current, rootModel, part, dragItem, remote, placementIndex)
+                            if didMove then
+                                moved = moved + 1
+                            else
+                                skipped = skipped + 1
+                            end
+                            if valid(current) then task.wait(0.12) end
                         end
                     end
                 end
             end
+
             if job == current then
                 job = nil
                 paint(false)
-                notify((current.cancelled and "Stopped" or "Finished") .. ". Moved " .. moved .. "; skipped " .. skipped .. ".")
+                notify((current.cancelled and "Stopped" or "Finished")
+                    .. ". Moved " .. moved .. "; skipped " .. skipped .. ".")
             end
         end)
     end
+
     local function cleanup()
-        if job then job.cancelled = true; job = nil end
+        if job then
+            job.cancelled = true
+            job = nil
+        end
         paint(false)
     end
-    return { start = start, stop = stop, cleanup = cleanup, isActive = function() return job ~= nil end }
+
+    return {
+        start = start,
+        stop = stop,
+        cleanup = cleanup,
+        isActive = function() return job ~= nil end,
+    }
 end)()
 
 Hub:On("wood_bring_all_logs", function()
