@@ -3992,7 +3992,7 @@ Hub:On("home_join_discord", function()
 			copied = pcall(setclipboard, inviteUrl)
 		end
 		if copied then
-			toast("warn", "This executor cannot open links directly. Discord invite copied to clipboard.")
+			toast("ok", "Discord invite copied!")
 		else
 			toast("error", "Could not open the Discord invite in this executor.")
 		end
