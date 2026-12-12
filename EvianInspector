@@ -380,6 +380,7 @@ local closeButton = addButton(header, "×", UDim2.new(1, -42, 0, 7), UDim2.fromO
     Size = 19,
 })
 closeButton.Activated:Connect(function()
+    searchGeneration = searchGeneration + 1
     screenGui:Destroy()
 end)
 
@@ -787,7 +788,6 @@ local function showReportFallback(report)
         BackgroundColor3 = C.inset,
         TextColor3 = C.text,
         PlaceholderText = "",
-        Text = report,
         TextSize = 11,
         Font = FONT_CODE,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -911,7 +911,7 @@ local function renderBrowser()
                 end)
             end
         end
-        if #objectList:GetChildren() <= 1 then
+        if #searchResults == 0 then
             addLabel(objectList, "No matching objects found.", UDim2.new(), UDim2.new(1, -8, 0, 32), {
                 Color = C.sub,
                 Size = 10,
