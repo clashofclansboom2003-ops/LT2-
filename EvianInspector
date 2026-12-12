@@ -374,6 +374,8 @@ addLabel(header, "LT2 EDITION  •  v" .. VERSION, UDim2.new(1, -220, 0, 0), UDi
     X = Enum.TextXAlignment.Right,
 })
 
+local searchGeneration = 0
+
 local closeButton = addButton(header, "×", UDim2.new(1, -42, 0, 7), UDim2.fromOffset(32, 30), {
     Background = Color3.fromRGB(68, 33, 36),
     Color = Color3.fromRGB(255, 170, 170),
@@ -523,7 +525,6 @@ local selectedObject = nil
 local currentFolder = nil
 local browseStack = {}
 local searchResults = nil
-local searchGeneration = 0
 local isSearching = false
 local MAX_SCAN = 5000
 local MAX_RESULTS = 120
