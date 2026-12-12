@@ -384,7 +384,8 @@ local function openPopup(anchor, items, current, onPick, opts)
 	local asz = anchor.AbsoluteSize / s
 	local itemH = 34
 	local searchable = opts.searchable == true
-	local searchH = searchable and 36 or 0
+	local searchInput = opts.searchInput
+	local searchH = searchable and not searchInput and 36 or 0
 	local maxH = 176
 	local h = math.min(#items * itemH + 8 + searchH, maxH)
 	local w = opts.width or asz.X
@@ -394,8 +395,8 @@ local function openPopup(anchor, items, current, onPick, opts)
 	if y + h > REF_H - 4 then y = ap.Y - h - 4 end
 	local list = make("ScrollingFrame", { Position = O(x, y + searchH), Size = O(w, h - searchH), BackgroundTransparency = 0, BackgroundColor3 = "@raised", ScrollBarThickness = 2, CanvasSize = O(0, 0), Parent = popupLayer })
 	corner(list, 8) stroke(list, "border") pad(list, 4) vlist(list, 0)
-	local searchBox
-	if searchable then
+	local searchBox = searchInput
+	if searchable and not searchBox then
 		searchBox = make("TextBox", { Position = O(x, y), Size = O(w, 32), BackgroundColor3 = "@raised", Font = F.med, TextSize = 12, TextColor3 = col("text"), PlaceholderColor3 = col("sub"), PlaceholderText = "Search tree types...", Text = "", ClearTextOnFocus = false, Parent = popupLayer })
 		corner(searchBox, 7) stroke(searchBox, "border") pad(searchBox, 10, 0, 10, 0)
 	end
@@ -428,7 +429,7 @@ local function openPopup(anchor, items, current, onPick, opts)
 		end
 		list.CanvasSize = O(0, #filtered * itemH + 8)
 	end
-	renderRows("")
+	renderRows(searchBox and searchBox.Text or "")
 	if searchBox then searchBox:GetPropertyChangedSignal("Text"):Connect(function() renderRows(searchBox.Text) end) end
 end
 local panels = {}
@@ -706,30 +707,56 @@ local function addDropdown(parent, spec)
 	local c = register({ id = spec.id, type = "dropdown", label = spec.label })
 	local items = {}
 	for _, it in ipairs(spec.items) do table.insert(items, type(it) == "table" and it or { label = it }) end
-	local btn = make("TextButton", { Position = spec.pos or UDim2.new(), Size = spec.size or N(1, 0, 0, 38), BackgroundColor3 = "@inset", Parent = parent })
+	local btn = make("Frame", { Position = spec.pos or UDim2.new(), Size = spec.size or N(1, 0, 0, 38), BackgroundColor3 = "@inset", Parent = parent })
 	corner(btn, 8) stroke(btn, "border")
 	c.frame = btn
 	local sw = make("Frame", { Position = O(12, 12), Size = O(14, 14), Visible = false, BackgroundColor3 = Color3.new(1, 1, 1), Parent = btn })
 	corner(sw, 3)
-	local text = lbl(btn, "", O(14, 0), N(1, -44, 1, 0), { Font = F.med, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
-	lbl(btn, "▼", N(1, -28, 0, 0), O(20, 38), { TextColor3 = "@sub", TextXAlignment = Enum.TextXAlignment.Center, TextSize = 10 })
 	local current
+	local inlineSearch = spec.inlineSearch == true
+	local searching = false
+	local text
+	if inlineSearch then
+		text = make("TextBox", { Position = O(14, 0), Size = N(1, -48, 1, 0), BackgroundTransparency = 1, Font = F.med, TextSize = 12, TextColor3 = col("text"), PlaceholderColor3 = col("sub"), PlaceholderText = "Search tree types...", Text = "", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Parent = btn })
+	else
+		text = lbl(btn, "", O(14, 0), N(1, -44, 1, 0), { Font = F.med, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
+	end
 	local function set(label, silent)
 		current = label
 		Hub.State[spec.id] = label
 		text.Text = label
+		searching = false
 		local colr
 		for _, it in ipairs(items) do if it.label == label then colr = it.color end end
 		sw.Visible = colr ~= nil
 		if colr then sw.BackgroundColor3 = colr end
-		text.Position = colr and O(36, 0) or O(14, 0)
 		if not silent then Hub:Emit(spec.id, label) Hub:Log(spec.label .. ": " .. label) end
 	end
 	c.set = set
 	set(spec.default or items[1].label, true)
-	btn.Activated:Connect(function()
-		if tapAllowed(spec.id) then openPopup(btn, items, current, function(it) set(it.label) end, { searchable = spec.searchable == true }) end
+	local arrow = make("TextButton", { Position = N(1, -36, 0, 0), Size = O(36, 38), BackgroundTransparency = 1, Text = "▼", Font = F.med, TextSize = 10, TextColor3 = col("sub"), Parent = btn })
+	arrow.Activated:Connect(function()
+		if not tapAllowed(spec.id) then return end
+		if inlineSearch then searching = false text.Text = current end
+		openPopup(btn, items, current, function(it) set(it.label) end, { searchable = false })
 	end)
+	if inlineSearch then
+		text.Focused:Connect(function()
+			searching = true
+			text.CursorPosition = #text.Text + 1
+			text.SelectionStart = 1
+			openPopup(btn, items, current, function(it) set(it.label) end, { searchable = true, searchInput = text })
+		end)
+		text.FocusLost:Connect(function()
+			if searching then text.Text = current searching = false end
+		end)
+	else
+		btn.InputBegan:Connect(function(input)
+			if isPress(input) and tapAllowed(spec.id) then
+				openPopup(btn, items, current, function(it) set(it.label) end, { searchable = spec.searchable == true })
+			end
+		end)
+	end
 	return btn
 end
 
@@ -938,7 +965,7 @@ local function buildWood()
 	local pg = newPage("Wood")
 	local _, ta = card(pg, O(0, 0), O(332, 202), "Tree Acquisition", "PRIMARY")
 	lbl(ta, "Tree type", O(0, 0), N(1, 0, 0, 16), { Font = F.bold, TextSize = 11 })
-	addDropdown(ta, { id = "wood_tree_type", label = "Tree type", pos = O(0, 20), size = N(1, 0, 0, 38), default = "Phantom", searchable = true,
+	addDropdown(ta, { id = "wood_tree_type", label = "Tree type", pos = O(0, 20), size = N(1, 0, 0, 38), default = "Phantom", inlineSearch = true,
 		items = { "Oak", "Birch", "Cherry", "Elm", "Walnut", "Koa", "Fir", "Pine", "Palm", "Volcano", "Snowglow", "Gold", "Zombie", "Cavecrawler", "Frost", "Phantom", "Blue Spruce", "Spooky", "Sinister", { label = "Pink", unobtainable = true } } })
 	addSlider(ta, { id = "wood_amount", label = "Amount", compact = true, min = 1, max = 100, default = 1, pos = O(0, 66), size = N(1, 0, 0, 46) })
 	addButton(ta, { id = "wood_get_tree", label = "Get tree", icon = Icons.Wood, style = "primary", pos = N(0, 0, 1, -42), size = N(1, 0, 0, 42) })
