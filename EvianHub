@@ -735,21 +735,56 @@ local function addDropdown(parent, spec)
 	c.set = set
 	set(spec.default or items[1].label, true)
 	if inlineSearch then
+		local function chooseItem(it)
+			if not it or it.unobtainable then return end
+			closePopup()
+			set(it.label)
+		end
+		local function findSearchMatch(query)
+			query = string.lower((query or ""):match("^%s*(.-)%s*$"))
+			if query == "" then return nil, 0 end
+			local exact, first, count
+			count = 0
+			for _, it in ipairs(items) do
+				if not it.unobtainable then
+					local name = string.lower(it.label)
+					if name == query then return it, 1 end
+					if string.sub(name, 1, #query) == query then
+						first = first or it
+						count += 1
+					end
+				end
+			end
+			if count == 1 then return first, 1 end
+			return nil, count
+		end
 		local arrow = make("TextButton", { Position = N(1, -36, 0, 0), Size = O(36, 38), BackgroundTransparency = 1, Text = "▼", Font = F.med, TextSize = 10, TextColor3 = col("sub"), Parent = btn })
 		arrow.Activated:Connect(function()
 			if not tapAllowed(spec.id) then return end
 			searching = false
 			text.Text = current
-			openPopup(btn, items, current, function(it) set(it.label) end, { searchable = false })
+			openPopup(btn, items, current, function(it) chooseItem(it) end, { searchable = false })
 		end)
 		text.Focused:Connect(function()
 			searching = true
+			text.Text = current
 			text.CursorPosition = #text.Text + 1
 			text.SelectionStart = 1
-			openPopup(btn, items, current, function(it) set(it.label) end, { searchable = true, searchInput = text })
+			openPopup(btn, items, current, function(it) chooseItem(it) end, { searchable = true, searchInput = text })
 		end)
-		text.FocusLost:Connect(function()
-			if searching then text.Text = current searching = false end
+		text.FocusLost:Connect(function(enterPressed)
+			if enterPressed and searching then
+				local match, matchCount = findSearchMatch(text.Text)
+				if match then
+					chooseItem(match)
+					searching = false
+				elseif matchCount > 1 then
+					toast("info", "Type a more specific tree name.")
+				end
+			end
+			-- Do not clear the query on ordinary focus loss: tapping a result
+			-- also removes TextBox focus, and clearing here would rebuild the
+			-- list before the tapped result's Activated event can select it.
 		end)
 	else
 		lbl(btn, "▼", N(1, -28, 0, 0), O(20, 38), { TextColor3 = "@sub", TextXAlignment = Enum.TextXAlignment.Center, TextSize = 10 })
