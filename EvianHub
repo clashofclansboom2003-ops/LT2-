@@ -3920,8 +3920,7 @@ Hub:On("wood_dismember_tree", function()
 end)
 screenGui.Destroying:Connect(DismemberTree.cleanup)
 
--- BRING ALL LOGS: sequential use of LT2's normal client drag interaction.
--- Respects local ownership, the game's Grab permission check, and the normal 11-stud pickup range.
+-- BRING ALL LOGS: teleport to each owned log, use LT2's dragger, then return.
 local BringAllLogs = (function()
     local job
     local button = Hub.Controls.wood_bring_all_logs and Hub.Controls.wood_bring_all_logs.frame
@@ -3940,9 +3939,6 @@ local BringAllLogs = (function()
             and current.root and current.root.Parent == current.character
             and current.humanoid.Health > 0
     end
-    local function cleanupDrag(dragger)
-        if dragger then pcall(function() dragger:Destroy() end) end
-    end
     local function findPart(model)
         local fallback
         for _, item in ipairs(model:GetDescendants()) do
@@ -3956,10 +3952,9 @@ local BringAllLogs = (function()
     local function getDragItem(part, rootModel, getItem)
         local ok, item = pcall(getItem, part)
         if ok and item and item:IsA("Model") then return item end
-        if part.Parent and part.Parent:IsA("Model") then return part.Parent end
         return rootModel
     end
-    local function dragOne(current, rootModel, part, dragItem, remote, runService, camera)
+    local function dragOne(current, rootModel, part, dragItem, remote, runService, template)
         if not valid(current) or not rootModel.Parent or not part.Parent then return false, "stopped" end
         if part.Anchored then return false, "anchored" end
         local owner = dragItem:FindFirstChild("Owner")
@@ -3970,70 +3965,78 @@ local BringAllLogs = (function()
             return current.permission:UserCanInteract(LocalPlayer, dragItem, "Grab")
         end)
         if not permissionOk or not permitted then return false, "permission denied" end
-        local head = current.character:FindFirstChild("Head")
-        if not head or (part.Position - head.Position).Magnitude > 11 then
-            return false, "out of range"
-        end
-        local targetPosition = current.root.Position + current.root.CFrame.LookVector * 7.5 + Vector3.new(0, 2, 0)
-        local dragger = Instance.new("Part")
-        dragger.Name = "EvianBringAllLogsDragger"
-        dragger.Size = Vector3.new(0.2, 0.2, 0.2)
-        dragger.Transparency = 1
-        dragger.CanCollide = false
-        dragger.CanTouch = false
-        dragger.CanQuery = false
-        dragger.Massless = true
-        dragger.CFrame = CFrame.new(part.Position)
-        local bodyPosition = Instance.new("BodyPosition")
-        bodyPosition.MaxForce = Vector3.new(17000, 17000, 17000)
-        bodyPosition.D = 800
-        bodyPosition.Position = targetPosition
-        bodyPosition.Parent = dragger
-        local bodyGyro = Instance.new("BodyGyro")
-        bodyGyro.MaxTorque = Vector3.new(200, 200, 200)
-        bodyGyro.P = 1200
-        bodyGyro.D = 140
-        bodyGyro.Parent = dragger
-        local weld = Instance.new("Weld")
-        weld.Part0 = dragger
-        weld.Part1 = part
-        weld.C0 = dragger.CFrame:Inverse() * part.CFrame
-        weld.Parent = dragger
-        dragger.Parent = workspace
-        local startedAt, nextRemote = os.clock(), 0
-        local moved = false
+
+        local originalCFrame = current.root.CFrame
+        local originalPivot = current.character:GetPivot()
+        local offset = part.Position - current.root.Position
+        local approach = part.Position - Vector3.new(0, 0, 0)
+        local flatDirection = Vector3.new(originalCFrame.LookVector.X, 0, originalCFrame.LookVector.Z)
+        if flatDirection.Magnitude < 0.01 then flatDirection = Vector3.new(0, 0, -1) end
+        flatDirection = flatDirection.Unit
+        local approachPosition = part.Position - flatDirection * 7
+        local destination = originalCFrame.Position + flatDirection * 7 + Vector3.new(0, 2, 0)
+        local dragger
+
         local ok, err = pcall(function()
+            -- LT2 only permits a normal grab at close range, so approach the log first.
+            current.character:PivotTo(CFrame.new(approachPosition, part.Position))
+            runService.Heartbeat:Wait()
+            task.wait(0.15)
+            if not valid(current) or not part.Parent then error("stopped") end
+            local head = current.character:FindFirstChild("Head")
+            if not head or (part.Position - head.Position).Magnitude > 11 then error("still out of grab range") end
+
+            -- Clone the actual dragger part supplied by LT2; do not fabricate a substitute.
+            dragger = template:Clone()
+            dragger.Name = "EvianBringAllLogsDragger"
+            dragger.CFrame = CFrame.new(part.Position, part.Position + flatDirection)
+            local bodyPosition = dragger:FindFirstChildOfClass("BodyPosition")
+            local bodyGyro = dragger:FindFirstChildOfClass("BodyGyro")
+            local weld = dragger:FindFirstChildOfClass("Weld")
+            if not bodyPosition or not bodyGyro or not weld then error("LT2 dragger template is incomplete") end
+            bodyPosition.Position = destination
+            weld.Part0 = dragger
+            weld.Part1 = part
+            weld.C0 = dragger.CFrame:Inverse() * part.CFrame
+            weld.Parent = dragger
+            dragger.Parent = workspace
+
+            local startedAt, nextRemote = os.clock(), 0
+            local reached = false
             while valid(current) and rootModel.Parent and dragItem.Parent and part.Parent
-                and not part.Anchored and os.clock() - startedAt < 5 do
-                if (part.Position - targetPosition).Magnitude <= 3.5 then
-                    moved = true
-                    break
-                end
-                bodyPosition.Position = targetPosition
-                local activeCamera = workspace.CurrentCamera or camera
-                if activeCamera then
-                    bodyGyro.CFrame = CFrame.new(dragger.Position, activeCamera.CFrame.Position)
-                end
+                and not part.Anchored and os.clock() - startedAt < 7 do
+                bodyPosition.Position = destination
+                bodyGyro.CFrame = CFrame.new(dragger.Position, current.root.Position)
                 if os.clock() >= nextRemote then
                     remote:FireServer(dragItem)
                     nextRemote = os.clock() + 0.5
                 end
+                if (part.Position - destination).Magnitude <= 4 then
+                    reached = true
+                    break
+                end
                 runService.Heartbeat:Wait()
             end
+            if not reached then error("log did not reach the saved position") end
         end)
-        cleanupDrag(dragger)
-        if not ok then
-            warn("[EvianHub] Bring All Logs drag error:", err)
-            return false, "drag error"
+
+        if dragger then pcall(function() dragger:Destroy() end) end
+        -- Always restore the player's saved position, including on errors or cancellation.
+        if current.character and current.character.Parent and current.humanoid.Health > 0 then
+            pcall(function() current.character:PivotTo(originalPivot) end)
         end
-        if not valid(current) then return false, "stopped" end
-        if moved then return true end
-        return false, "not moved"
+        if not ok then
+            if tostring(err):find("stopped", 1, true) then return false, "stopped" end
+            warn("[EvianHub] Bring All Logs:", err)
+            return false, tostring(err)
+        end
+        return true
     end
     local function stop()
-        if not job then return end
-        job.cancelled = true
-        notify("Stopping after the current log...")
+        if job then
+            job.cancelled = true
+            notify("Stopping after the current log...")
+        end
     end
     local function start()
         if job then stop(); return end
@@ -4049,11 +4052,12 @@ local BringAllLogs = (function()
             return
         end
         for _, child in ipairs(character:GetChildren()) do
-            if child:IsA("Tool") then
-                notify("Put away your held tool before dragging logs.")
-                return
-            end
+            if child:IsA("Tool") then notify("Put away your held tool first."); return end
         end
+        local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local draggingGui = playerGui and playerGui:FindFirstChild("ItemDraggingGUI")
+        local draggerScript = draggingGui and draggingGui:FindFirstChild("Dragger")
+        local template = draggerScript and draggerScript:FindFirstChild("Dragger")
         local storage = game:GetService("ReplicatedStorage")
         local interaction = storage:FindFirstChild("Interaction")
         local remote = interaction and interaction:FindFirstChild("ClientIsDragging")
@@ -4061,15 +4065,16 @@ local BringAllLogs = (function()
         local getItemModule = util and util:FindFirstChild("GetItem")
         local permissionModule = interaction and interaction:FindFirstChild("InteractionPermission")
         local logs = workspace:FindFirstChild("LogModels")
-        if not remote or not remote:IsA("RemoteEvent") or not getItemModule or not permissionModule or not logs then
-            notify("LT2 dragging components are not loaded. Try again in a moment.")
+        if not template or not template:IsA("BasePart") or not remote or not remote:IsA("RemoteEvent")
+            or not getItemModule or not permissionModule or not logs then
+            notify("LT2's dragger or interaction components were not found. No logs moved.")
             return
         end
         local ok, getItem = pcall(require, getItemModule)
         local permissionOk, permission = pcall(require, permissionModule)
         if not ok or type(getItem) ~= "function" or not permissionOk or type(permission) ~= "table"
             or type(permission.UserCanInteract) ~= "function" then
-            notify("Could not load LT2's normal drag-permission checks.")
+            notify("Could not load LT2's drag checks.")
             return
         end
         local current = {
@@ -4080,26 +4085,19 @@ local BringAllLogs = (function()
         paint(true)
         local moved, skipped = 0, 0
         local candidates = logs:GetChildren()
-        notify("Checking " .. #candidates .. " log model(s)...")
+        notify("Found " .. #candidates .. " log model(s). Starting collection...")
         task.spawn(function()
             local runService = game:GetService("RunService")
-            local camera = workspace.CurrentCamera
             for _, rootModel in ipairs(candidates) do
                 if not valid(current) then break end
                 if rootModel.Parent == logs and rootModel:IsA("Model") then
                     local part = findPart(rootModel)
                     if part then
                         local dragItem = getDragItem(part, rootModel, getItem)
-                        local treeClass = dragItem:FindFirstChild("TreeClass", true)
-                        local owner = dragItem:FindFirstChild("Owner")
-                        if treeClass and owner then
-                            local didMove = dragOne(current, rootModel, part, dragItem, remote, runService, camera)
-                            if didMove then
-                                moved = moved + 1
-                            else
-                                skipped = skipped + 1
-                            end
-                            if valid(current) then task.wait(0.25) end
+                        if dragItem and dragItem:IsA("Model") and dragItem:FindFirstChild("TreeClass", true) then
+                            local didMove = dragOne(current, rootModel, part, dragItem, remote, runService, template)
+                            if didMove then moved = moved + 1 else skipped = skipped + 1 end
+                            if valid(current) then task.wait(0.2) end
                         end
                     end
                 end
@@ -4107,20 +4105,12 @@ local BringAllLogs = (function()
             if job == current then
                 job = nil
                 paint(false)
-                if current.cancelled then
-                    notify("Stopped. Moved " .. moved .. " log(s); skipped " .. skipped .. ".")
-                else
-                    notify("Finished. Moved " .. moved .. " log(s); skipped " .. skipped
-                        .. ". Logs outside the normal 11-stud grab range or without Grab permission are skipped.")
-                end
+                notify((current.cancelled and "Stopped" or "Finished") .. ". Moved " .. moved .. "; skipped " .. skipped .. ".")
             end
         end)
     end
     local function cleanup()
-        if job then
-            job.cancelled = true
-            job = nil
-        end
+        if job then job.cancelled = true; job = nil end
         paint(false)
     end
     return { start = start, stop = stop, cleanup = cleanup, isActive = function() return job ~= nil end }
