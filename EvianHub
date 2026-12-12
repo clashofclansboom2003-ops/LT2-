@@ -3964,7 +3964,41 @@ Hub:On("settings_run_diagnostics", function() toast("info", "Running diagnostics
 Hub:On("settings_open_privacy_centre", function() Hub.openPrivacy() end)
 Hub:On("settings_open_help_centre", function() Hub.openHelp() end)
 Hub:On("settings_open_about", function() Hub.openAbout() end)
-Hub:On("home_join_discord", function() toast("info", "Community link is a placeholder") end)
+Hub:On("home_join_discord", function()
+	local inviteUrl = "https://discord.gg/7HKdZunjSP"
+	local opened, openError = false, nil
+
+	-- Prefer the executor's native URL opener when available.
+	if type(openurl) == "function" then
+		opened, openError = pcall(openurl, inviteUrl)
+	end
+
+	-- Roblox browser API fallback for environments that expose it.
+	if not opened then
+		local ok, result = pcall(function()
+			game:GetService("GuiService"):OpenBrowserWindow(inviteUrl)
+		end)
+		opened = ok
+		if not ok then openError = result end
+	end
+
+	if opened then
+		toast("ok", "Opening the Evian Hub Discord invite...")
+	else
+		-- Clipboard fallback keeps the invite accessible if this executor
+		-- does not expose an external URL-opening function.
+		local copied = false
+		if type(setclipboard) == "function" then
+			copied = pcall(setclipboard, inviteUrl)
+		end
+		if copied then
+			toast("warn", "This executor cannot open links directly. Discord invite copied to clipboard.")
+		else
+			toast("error", "Could not open the Discord invite in this executor.")
+		end
+		if openError then warn("[EvianHub] Discord link open failed:", openError) end
+	end
+end)
 Hub:On("home_layout_status", function(v) Hub.Layout.status = v homeRefs.status.Visible = v end)
 Hub:On("home_layout_shortcuts", function(v) Hub.Layout.shortcuts = v homeRefs.cards.shortcuts.Visible = v end)
 Hub:On("home_layout_updates", function(v) Hub.Layout.updates = v homeRefs.cards.updates.Visible = v end)
