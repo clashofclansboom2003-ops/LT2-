@@ -327,7 +327,7 @@ function roundCFrame(p74, _, p75) -- name: roundCFrame
     local v88 = math.floor(v87)
     local v89 = (v77 * CFrame.Angles(0, -1.5707963267948966, 0)).lookVector.Z + 0.5
     local v90 = math.floor(v89)
-    local v91 = Vector3.new(v86, v87, v88)
+    local v91 = Vector3.new(v86, v88, v90)
     local v92 = (v77 * CFrame.Angles(1.5707963267948966, 0, 0)).lookVector.X + 0.5
     local v93 = math.floor(v92)
     local v94 = (v77 * CFrame.Angles(1.5707963267948966, 0, 0)).lookVector.Y + 0.5
