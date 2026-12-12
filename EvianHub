@@ -3954,7 +3954,7 @@ local BringAllLogs = (function()
         if ok and item and item:IsA("Model") then return item end
         return rootModel
     end
-    local function dragOne(current, rootModel, part, dragItem, remote, runService, template)
+    local function dragOne(current, rootModel, part, dragItem, remote, runService, template, slotIndex)
         if not valid(current) or not rootModel.Parent or not part.Parent then return false, "stopped" end
         if part.Anchored then return false, "anchored" end
         local owner = dragItem:FindFirstChild("Owner")
@@ -3974,7 +3974,29 @@ local BringAllLogs = (function()
         if flatDirection.Magnitude < 0.01 then flatDirection = Vector3.new(0, 0, -1) end
         flatDirection = flatDirection.Unit
         local approachPosition = part.Position - flatDirection * 7
-        local destination = originalCFrame.Position + flatDirection * 7 + Vector3.new(0, 2, 0)
+        -- Unlimited square-spiral drop slots around the saved player position.
+        local n = math.max(0, (slotIndex or 1) - 1)
+        local layer = math.ceil((math.sqrt(n + 1) - 1) / 2)
+        local leg = 2 * layer
+        local maximum = (2 * layer + 1) ^ 2 - 1
+        local distance = maximum - n
+        local gridX, gridZ
+        if layer == 0 then
+            gridX, gridZ = 0, 0
+        elseif distance < leg then
+            gridX, gridZ = layer - distance, -layer
+        elseif distance < 2 * leg then
+            gridX, gridZ = -layer, -layer + (distance - leg)
+        elseif distance < 3 * leg then
+            gridX, gridZ = -layer + (distance - 2 * leg), layer
+        else
+            gridX, gridZ = layer, layer - (distance - 3 * leg)
+        end
+        local spacing = 3.5
+        local destination = originalCFrame.Position
+            + originalCFrame.RightVector * (gridX * spacing)
+            + Vector3.new(0, 2, 0)
+            + flatDirection * (gridZ * spacing)
         local dragger
 
         local ok, err = pcall(function()
@@ -4111,6 +4133,7 @@ local BringAllLogs = (function()
         notify("Found " .. #candidates .. " log model(s). Starting collection...")
         task.spawn(function()
             local runService = game:GetService("RunService")
+            local placementIndex = 0
             for _, rootModel in ipairs(candidates) do
                 if not valid(current) then break end
                 if rootModel.Parent == logs and rootModel:IsA("Model") then
@@ -4118,7 +4141,8 @@ local BringAllLogs = (function()
                     if part then
                         local dragItem = getDragItem(part, rootModel, getItem)
                         if dragItem and dragItem:IsA("Model") and dragItem:FindFirstChild("TreeClass", true) then
-                            local didMove = dragOne(current, rootModel, part, dragItem, remote, runService, template)
+                            placementIndex = placementIndex + 1
+                            local didMove = dragOne(current, rootModel, part, dragItem, remote, runService, template, placementIndex)
                             if didMove then moved = moved + 1 else skipped = skipped + 1 end
                             if valid(current) then task.wait(0.2) end
                         end
